@@ -22,9 +22,12 @@
   input, textarea, select { font-size:16px; box-sizing:border-box; max-width:100%; }
   /* iOS gives date inputs an intrinsic width and centres the value, which
      pushes them past the card edge — force them to behave like normal fields. */
-  input[type="date"] { width:100%; text-align:left; -webkit-appearance:none; appearance:none;
-    display:block; min-width:0; }
+  /* Keep the native control (appearance:none hides the value on iOS when the
+     field is empty), just stop it overflowing its card. */
+  input[type="date"] { width:100%; min-width:0; display:block; text-align:left;
+    min-height:22px; color:inherit; }
   input[type="date"]::-webkit-date-and-time-value { text-align:left; }
+  input[type="date"]:invalid::-webkit-datetime-edit { color:#A8A496; }
   #boot { padding:48px 24px; text-align:center; color:#6B6B63; font-size:14px; line-height:1.6; }
   #boot .err { color:#7A2426; font-weight:600; }
   #boot code { font-size:11px; color:#8A887C; word-break:break-all; }
@@ -35,7 +38,7 @@
 <noscript><div style="padding:40px 24px;text-align:center;color:#7A2426">JavaScript is turned off. Turn it on in Settings → Safari to use Life Compass.</div></noscript>
 <div id="boot">
   <div style="font-size:22px;font-weight:700;color:#3C4A2E;letter-spacing:.5px">LIFE COMPASS</div>
-  <div style="margin-top:6px">Loading… <b>build 14</b></div>
+  <div style="margin-top:6px">Loading… <b>build 15</b></div>
   <div id="bootdetail" style="margin-top:10px;font-size:12px;color:#A8A496"></div>
 </div>
 
@@ -182,6 +185,8 @@ const SEED_PROJECTS = [
         start: "", end: "", notes: "", linkedGoalId: "o14", targetValue: "", actualValue: "" },
     { id: "p3", name: "CSM Branch 4", pillar: "Wealth and Legacy", priority: "High", status: "In Progress",
         start: "2026-06-01", end: "2026-10-31", notes: "", linkedGoalId: "o2", targetValue: "", actualValue: "" },
+    { id: "p5", name: "Last 4 Weeks Olympic Triathlon Mission", pillar: "Health and Energy", priority: "High", status: "In Progress",
+        start: "", end: "2026-09-26", notes: "", linkedGoalId: "o1", targetValue: "1", actualValue: "" },
     { id: "p4", name: "Stocks Investment Portfolio Definition", pillar: "Wealth and Legacy", priority: "High", status: "In Progress",
         start: "2026-08-01", end: "2026-08-31", notes: "", linkedGoalId: "o3", targetValue: "", actualValue: "" },
 ];
@@ -192,9 +197,9 @@ const SEED_OBJECTIVES = [
         desc: "Open 4th CSM Branch.", notes: "" },
     { id: "o3", pillar: "Wealth and Legacy", status: "Active", priority: "High",
         desc: "Grow total investment portfolio (Indexed + Stocks + Crypto + Bonds) to $124,000 USD by Dec 31, 2026.", notes: "" },
-    { id: "o4", pillar: "Wealth and Legacy", status: "Active", priority: "High",
+    { id: "o4", pillar: "Wealth and Legacy", status: "Defined", priority: "High",
         desc: "Generate ≥$5,700 USD dividends for Anytime Fitness Celaya in 2026.", notes: "" },
-    { id: "o5", pillar: "Health and Energy", status: "Active", priority: "High",
+    { id: "o5", pillar: "Health and Energy", status: "Defined", priority: "High",
         desc: "Reduce body fat to 14% and increase lean mass to ~86% by Nov 2026.", notes: "" },
     { id: "o6", pillar: "Wealth and Legacy", status: "Active", priority: "High",
         desc: "Reach a total net worth of $150,000 USD.", notes: "" },
@@ -214,6 +219,8 @@ const SEED_OBJECTIVES = [
         desc: "Complete the IPADE MEDEX (Executive Master's in Strategic Financial Management), enrolling August 2027 and finishing the 20-month program by approximately April 2029.", notes: "Resolves the Manual's old MBA-on-hold placeholder." },
     { id: "o14", pillar: "Wealth and Legacy", status: "Defined", priority: "High",
         desc: "Formally incorporate the family business as a legal entity (persona moral), fully registered.", notes: "" },
+    { id: "o16", pillar: "Inner Peace and Congruence", status: "Active", priority: "High",
+        desc: "Becoming the man I envision", start: "", end: "", notes: "" },
     { id: "o15", pillar: "Recreation and Enjoyment", status: "Idea", priority: "Low",
         desc: "Play Padel at least 1x/week as a recreational and social outlet.", notes: "Confirm frequency and whether this needs its own row." },
 ];
@@ -667,6 +674,7 @@ function TodayView({ week, weekMeta, todayName, updateWeek, objectives, allWeeks
     var _a;
     const [activeDay, setActiveDay] = useState(todayName || "Monday");
     const [pickerOpenFor, setPickerOpenFor] = useState(null);
+    const [tomPickerFor, setTomPickerFor] = useState(null);
     const day = week.daily[activeDay] || emptyDay();
     const dayNum = DAY_NAMES.indexOf(activeDay);
     const dayDate = addDays(weekMeta.monday, dayNum);
@@ -743,7 +751,14 @@ function TodayView({ week, weekMeta, todayName, updateWeek, objectives, allWeeks
                     ["Done", "Partial", "Not done"].map((t) => React.createElement("option", { key: t }, t))))))),
             React.createElement(Field, { label: "Debrief" },
                 React.createElement(TextArea, { rows: 2, placeholder: "One-line reflection", value: day.reflection, onChange: (e) => setDay({ reflection: e.target.value }) })),
-            React.createElement(Field, { label: "Tomorrow's objectives (feeds tomorrow's Morning Formation)" }, [0, 1, 2].map((i) => (React.createElement(TextInput, { key: i, placeholder: `${i + 1}.`, value: day.tomorrowBig3[i], onChange: (e) => setTomorrow(i, e.target.value), className: "py-1 border-b last:border-b-0", style: { borderColor: "#F5F3EB" } })))))));
+            React.createElement(Field, { label: "Tomorrow's objectives \u2014 pick from your open actions, or type your own" }, [0, 1, 2].map((i) => (React.createElement("div", { key: i, className: "border-b last:border-b-0", style: { borderColor: "#F5F3EB" } },
+                React.createElement("div", { className: "flex items-center gap-1.5" },
+                    React.createElement(TextInput, { placeholder: `${i + 1}. Type, or tap the list to pick`, value: day.tomorrowBig3[i], onChange: (e) => setTomorrow(i, e.target.value), className: "py-1.5" }),
+                    React.createElement("button", { onClick: () => setTomPickerFor(tomPickerFor === i ? null : i), "aria-label": "Pick from log", className: "flex-shrink-0 p-1 rounded", style: { color: tomPickerFor === i ? OLIVE : TEXT_MUTED } },
+                        React.createElement(ListChecks, { size: 16 }))),
+                tomPickerFor === i && (React.createElement("div", { className: "mb-2 rounded-xl overflow-hidden", style: { background: "#F7F5EC", border: `1px solid ${BORDER}` } }, openActions.length === 0 ? (React.createElement("div", { className: "text-[11.5px] p-2.5", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "No open actions in the Log yet.")) : (React.createElement("div", { style: { maxHeight: 180, overflowY: "auto" } }, openActions.map((a) => (React.createElement("button", { key: a.id, onClick: () => { setTomorrow(i, a.action); setTomPickerFor(null); }, className: "w-full text-left px-2.5 py-2 border-b last:border-b-0 flex items-center gap-2", style: { borderColor: BORDER } },
+                    React.createElement(StatusBadge, { status: a.status }),
+                    React.createElement("span", { className: "text-[12px] flex-1 truncate", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, a.action)))))))))))))));
 }
 /* ============================================================
    WEEKLY DASHBOARD VIEW — reads from dynamic, Active habits
