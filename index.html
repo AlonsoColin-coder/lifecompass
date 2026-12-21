@@ -38,7 +38,7 @@
 <noscript><div style="padding:40px 24px;text-align:center;color:#7A2426">JavaScript is turned off. Turn it on in Settings → Safari to use Life Compass.</div></noscript>
 <div id="boot">
   <div style="font-size:22px;font-weight:700;color:#3C4A2E;letter-spacing:.5px">LIFE COMPASS</div>
-  <div style="margin-top:6px">Loading… <b>build 15</b></div>
+  <div style="margin-top:6px">Loading… <b>build 17</b></div>
   <div id="bootdetail" style="margin-top:10px;font-size:12px;color:#A8A496"></div>
 </div>
 
@@ -77,6 +77,8 @@ var ICONS = {
     ChevronDown: [["path",{d:"M5 9l7 7 7-7"}]],
     ArrowRight: [["path",{d:"M4 12h16M14 6l6 6-6 6"}]],
     Download: [["path",{d:"M12 3v11"}],["path",{d:"M7.5 10.5L12 15l4.5-4.5"}],["path",{d:"M4 18v2h16v-2"}]],
+    RefreshCw: [["path",{d:"M21 12a9 9 0 11-2.64-6.36"}],["path",{d:"M21 3v6h-6"}]],
+    Upload: [["path",{d:"M12 16V5"}],["path",{d:"M7.5 9.5L12 5l4.5 4.5"}],["path",{d:"M4 18v2h16v-2"}]],
     Trash2: [["path",{d:"M4 7h16"}],["path",{d:"M9 7V5h6v2"}],["path",{d:"M6 7l1 13h10l1-13"}],["path",{d:"M10 11v6M14 11v6"}]]
 };
 function makeIcon(name) {
@@ -97,7 +99,7 @@ function makeIcon(name) {
         }, kids);
     };
 }
-const LayoutDashboard = makeIcon("LayoutDashboard"), MessagesSquare = makeIcon("MessagesSquare"), FolderKanban = makeIcon("FolderKanban"), Target = makeIcon("Target"), ClipboardList = makeIcon("ClipboardList"), ChevronRight = makeIcon("ChevronRight"), ChevronLeft = makeIcon("ChevronLeft"), ChevronDown = makeIcon("ChevronDown"), Download = makeIcon("Download"), Plus = makeIcon("Plus"), X = makeIcon("X"), Check = makeIcon("Check"), Sun = makeIcon("Sun"), Moon = makeIcon("Moon"), Flag = makeIcon("Flag"), Sparkles = makeIcon("Sparkles"), ArrowRight = makeIcon("ArrowRight"), Trash2 = makeIcon("Trash2"), Repeat = makeIcon("Repeat"), Minus = makeIcon("Minus"), AlertTriangle = makeIcon("AlertTriangle"), BarChart3 = makeIcon("BarChart3"), Unlink = makeIcon("Unlink"), Compass = makeIcon("Compass"), ListChecks = makeIcon("ListChecks"), CalendarClock = makeIcon("CalendarClock"), Link2 = makeIcon("Link2"), BookOpen = makeIcon("BookOpen");
+const LayoutDashboard = makeIcon("LayoutDashboard"), MessagesSquare = makeIcon("MessagesSquare"), FolderKanban = makeIcon("FolderKanban"), Target = makeIcon("Target"), ClipboardList = makeIcon("ClipboardList"), ChevronRight = makeIcon("ChevronRight"), ChevronLeft = makeIcon("ChevronLeft"), ChevronDown = makeIcon("ChevronDown"), Download = makeIcon("Download"), Plus = makeIcon("Plus"), X = makeIcon("X"), Check = makeIcon("Check"), Sun = makeIcon("Sun"), Moon = makeIcon("Moon"), Flag = makeIcon("Flag"), Sparkles = makeIcon("Sparkles"), ArrowRight = makeIcon("ArrowRight"), Trash2 = makeIcon("Trash2"), Repeat = makeIcon("Repeat"), Minus = makeIcon("Minus"), AlertTriangle = makeIcon("AlertTriangle"), BarChart3 = makeIcon("BarChart3"), Unlink = makeIcon("Unlink"), Compass = makeIcon("Compass"), ListChecks = makeIcon("ListChecks"), CalendarClock = makeIcon("CalendarClock"), Link2 = makeIcon("Link2"), BookOpen = makeIcon("BookOpen"), RefreshCw = makeIcon("RefreshCw"), Upload = makeIcon("Upload");
 /* ============================================================
    DESIGN SYSTEM — Life Compass
    Typography: Barlow Semi Condensed (display/numbers/headers) + Inter (body)
@@ -125,7 +127,18 @@ const TEXT_SECONDARY = "#6B6B63";
 const TEXT_MUTED = "#9A9688";
 const BORDER = "#E7E4D8";
 const FONT_IMPORT = `@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
-input::placeholder, textarea::placeholder { color: #A8A496 !important; font-style: italic; opacity: 1; }`;
+input::placeholder, textarea::placeholder { color: #A8A496 !important; font-style: italic; opacity: 1; }
+/* On a computer the single phone column becomes a reading column, and the
+   card-list views spread into two. Forms and the guided review stay in one. */
+.lc-desk .lc-one { max-width: 780px; margin-left: auto; margin-right: auto; }
+.lc-desk .lc-cols { max-width: 1180px; margin-left: auto; margin-right: auto;
+  columns: 2; column-gap: 18px; }
+.lc-desk .lc-cols > * { margin-bottom: 16px; }
+/* Titles and filter rows run across both columns; the cards below them flow. */
+.lc-desk .lc-cols > :first-child, .lc-desk .lc-cols > .flex { column-span: all; }
+/* A card may never be cut in half by the gutter. */
+.lc-desk .lc-cols .rounded-2xl, .lc-desk .lc-cols .rounded-xl { break-inside: avoid; }
+.lc-desk .lc-seg { max-width: 460px; margin-left: auto; margin-right: auto; }`;
 /* ============================================================
    CONFIG
    ============================================================ */
@@ -334,10 +347,180 @@ async function loadJSON(key, fallback) {
 async function saveJSON(key, value) {
     try {
         localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
+        touchLocal();
     }
     catch (e) {
         console.error("save failed", key, e);
     }
+}
+/* ============================================================
+   SYNC CORE
+   Data lives on this device. Sync is opt-in: nothing leaves the
+   device until a destination is configured on the Sync screen,
+   and the configuration itself is never part of a snapshot.
+   ============================================================ */
+const DATA_VERSION = 1;
+const LOCAL_ONLY_KEYS = ["sync-config", "meta", "device-id"];
+function deviceId() {
+    var k = LS_PREFIX + "device-id", v = null;
+    try { v = localStorage.getItem(k); } catch (e) { }
+    if (!v) { v = "dev-" + Math.random().toString(36).slice(2, 8); try { localStorage.setItem(k, v); } catch (e) { } }
+    return v;
+}
+function readMeta() {
+    try { return JSON.parse(localStorage.getItem(LS_PREFIX + "meta") || "{}") || {}; } catch (e) { return {}; }
+}
+function writeMeta(patch) {
+    var m = Object.assign(readMeta(), patch);
+    try { localStorage.setItem(LS_PREFIX + "meta", JSON.stringify(m)); } catch (e) { }
+    return m;
+}
+function touchLocal() { writeMeta({ lastModified: new Date().toISOString(), lastDevice: deviceId() }); }
+function dataKeys() {
+    var out = [];
+    try {
+        for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i);
+            if (!k || k.indexOf(LS_PREFIX) !== 0) continue;
+            var short = k.slice(LS_PREFIX.length);
+            if (LOCAL_ONLY_KEYS.indexOf(short) >= 0) continue;
+            out.push(short);
+        }
+    } catch (e) { }
+    return out;
+}
+function snapshotAll() {
+    var data = {};
+    dataKeys().forEach(function (k) { try { data[k] = JSON.parse(localStorage.getItem(LS_PREFIX + k)); } catch (e) { } });
+    var m = readMeta();
+    return { app: "life-compass", version: DATA_VERSION, exportedAt: new Date().toISOString(),
+        lastModified: m.lastModified || new Date().toISOString(), device: deviceId(), data: data };
+}
+function snapshotSummary(snap) {
+    var d = (snap && snap.data) || {};
+    var weeks = Object.keys(d).filter(function (k) { return k.indexOf("week:") === 0; }).sort();
+    return { goals: (d.objectives || []).length, missions: (d.projects || []).length,
+        drills: (d.habits || []).length, weeks: weeks.length,
+        first: weeks.length ? weeks[0].slice(5) : null, last: weeks.length ? weeks[weeks.length - 1].slice(5) : null,
+        lastModified: snap && snap.lastModified, device: snap && snap.device };
+}
+function mergeById(local, incoming) {
+    var out = Array.isArray(local) ? local.slice() : [], at = {};
+    out.forEach(function (r, i) { if (r && r.id != null) at[r.id] = i; });
+    (Array.isArray(incoming) ? incoming : []).forEach(function (r) {
+        if (!r) return;
+        if (r.id != null && at[r.id] !== undefined) out[at[r.id]] = r; else out.push(r);
+    });
+    return out;
+}
+function isLifeCompassSnapshot(snap) {
+    return !!(snap && snap.data && typeof snap.data === "object" && (snap.app === "life-compass" || snap.data.objectives || snap.data.habits));
+}
+/* Writes a snapshot into this device's storage. "replace" makes the device an
+   exact copy of the snapshot; "merge" keeps anything this device has that the
+   snapshot does not, letting the snapshot win where both hold the same record. */
+function applySnapshot(snap, mode) {
+    if (!isLifeCompassSnapshot(snap)) throw new Error("That does not look like a Life Compass backup.");
+    var d = snap.data;
+    if (mode === "replace") {
+        dataKeys().forEach(function (k) { try { localStorage.removeItem(LS_PREFIX + k); } catch (e) { } });
+        Object.keys(d).forEach(function (k) { try { localStorage.setItem(LS_PREFIX + k, JSON.stringify(d[k])); } catch (e) { } });
+    } else {
+        Object.keys(d).forEach(function (k) {
+            var incoming = d[k], cur = null;
+            try { cur = JSON.parse(localStorage.getItem(LS_PREFIX + k)); } catch (e) { }
+            var next = incoming;
+            if (k === "objectives" || k === "projects" || k === "habits") next = mergeById(cur, incoming);
+            else if (k === "log-status") next = Object.assign({}, cur || {}, incoming || {});
+            else if (k === "week-index") next = incoming;
+            try { localStorage.setItem(LS_PREFIX + k, JSON.stringify(next)); } catch (e) { }
+        });
+    }
+    /* The week index is rebuilt from the weeks that actually exist, so neither
+       mode can leave it pointing at a week that is not there. */
+    var weeks = dataKeys().filter(function (k) { return k.indexOf("week:") === 0; })
+        .map(function (k) { return k.slice(5); }).sort();
+    try { localStorage.setItem(LS_PREFIX + "week-index", JSON.stringify(weeks)); } catch (e) { }
+    writeMeta({ lastModified: snap.lastModified || new Date().toISOString() });
+}
+/* ---- Remote destinations ---- */
+const SYNC_PROVIDERS = [{ key: "gist", label: "GitHub Gist" }, { key: "url", label: "Custom URL" }];
+const GIST_FILE = "life-compass-data.json";
+function defaultSyncConfig() { return { provider: "gist", gistId: "", token: "", url: "", header: "", on: false }; }
+function loadSyncConfig() {
+    try { return Object.assign(defaultSyncConfig(), JSON.parse(localStorage.getItem(LS_PREFIX + "sync-config") || "{}")); }
+    catch (e) { return defaultSyncConfig(); }
+}
+function saveSyncConfig(c) { try { localStorage.setItem(LS_PREFIX + "sync-config", JSON.stringify(c)); } catch (e) { } }
+function syncConfigured(c) {
+    if (!c) return false;
+    return c.provider === "gist" ? !!(c.gistId && c.token) : !!c.url;
+}
+function customHeaders(cfg) {
+    var h = {};
+    (cfg.header || "").split("\n").forEach(function (line) {
+        var i = line.indexOf(":");
+        if (i > 0) h[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    });
+    return h;
+}
+function gistUrl(cfg) { return "https://api.github.com/gists/" + encodeURIComponent((cfg.gistId || "").trim()); }
+function gistHeaders(cfg) {
+    return { Authorization: "Bearer " + (cfg.token || "").trim(), Accept: "application/vnd.github+json" };
+}
+function httpReason(status) {
+    if (status === 401 || status === 403) return "the token was rejected — check it is still valid and allows gists";
+    if (status === 404) return "the destination was not found — check the Gist ID";
+    if (status === 422) return "the destination rejected the data";
+    return "the server answered " + status;
+}
+async function remoteGet(cfg) {
+    if (cfg.provider === "gist") {
+        const r = await fetch(gistUrl(cfg), { headers: gistHeaders(cfg), cache: "no-store" });
+        if (!r.ok) throw new Error("Could not read from GitHub: " + httpReason(r.status) + ".");
+        const j = await r.json();
+        const f = j.files && j.files[GIST_FILE];
+        if (!f) return null;
+        if (f.truncated && f.raw_url) {
+            const rr = await fetch(f.raw_url, { cache: "no-store" });
+            if (!rr.ok) throw new Error("Could not read the gist contents.");
+            return JSON.parse(await rr.text());
+        }
+        return JSON.parse(f.content);
+    }
+    const r2 = await fetch(cfg.url, { headers: customHeaders(cfg), cache: "no-store" });
+    if (r2.status === 404) return null;
+    if (!r2.ok) throw new Error("Could not read from the sync URL: " + httpReason(r2.status) + ".");
+    const t = await r2.text();
+    if (!t) return null;
+    const parsed = JSON.parse(t);
+    return parsed && parsed.record ? parsed.record : parsed;
+}
+async function remotePut(cfg, snap) {
+    if (cfg.provider === "gist") {
+        const body = { files: {} };
+        body.files[GIST_FILE] = { content: JSON.stringify(snap) };
+        const r = await fetch(gistUrl(cfg), { method: "PATCH",
+            headers: Object.assign({ "Content-Type": "application/json" }, gistHeaders(cfg)), body: JSON.stringify(body) });
+        if (!r.ok) throw new Error("Could not write to GitHub: " + httpReason(r.status) + ".");
+        return;
+    }
+    const r2 = await fetch(cfg.url, { method: "PUT",
+        headers: Object.assign({ "Content-Type": "application/json" }, customHeaders(cfg)), body: JSON.stringify(snap) });
+    if (!r2.ok) throw new Error("Could not write to the sync URL: " + httpReason(r2.status) + ".");
+}
+function backupFilename() {
+    var d = new Date(), p = function (n) { return String(n).padStart(2, "0"); };
+    return "life-compass-backup-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + ".json";
+}
+function downloadSafetyCopy() { downloadText(backupFilename(), JSON.stringify(snapshotAll(), null, 2)); }
+function fmtStamp(iso) {
+    if (!iso) return "never";
+    try {
+        var d = new Date(iso);
+        return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " · " +
+            d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    } catch (e) { return iso; }
 }
 function emptyDay() {
     return {
@@ -651,7 +834,7 @@ function NumberStepper({ value, onChange, min = 0, max = 99, step = 1 }) {
 }
 /* Segmented control — used for Week (Dashboard/Council) and Plan (Goals/All Missions) sub-navigation */
 function SegmentedControl({ value, onChange, options }) {
-    return (React.createElement("div", { className: "flex p-1 rounded-full mb-3", style: { background: "#EFEBDD" } }, options.map((o) => (React.createElement("button", { key: o.key, onClick: () => onChange(o.key), className: "flex-1 text-[12.5px] font-medium py-1.5 rounded-full transition-all", style: {
+    return (React.createElement("div", { className: "lc-seg flex p-1 rounded-full mb-3", style: { background: "#EFEBDD" } }, options.map((o) => (React.createElement("button", { key: o.key, onClick: () => onChange(o.key), className: "flex-1 text-[12.5px] font-medium py-1.5 rounded-full transition-all", style: {
             background: value === o.key ? OLIVE : "transparent", color: value === o.key ? "#fff" : TEXT_SECONDARY,
             fontFamily: FONT_DISPLAY, letterSpacing: 0.2,
         } }, o.label)))));
@@ -711,7 +894,7 @@ function TodayView({ week, weekMeta, todayName, updateWeek, objectives, allWeeks
         if (mapped)
             setLogStatus({ ...logStatus, [sourceId]: { status: mapped } });
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "flex items-center justify-between mb-3" },
             React.createElement("div", null,
                 React.createElement("div", { className: "text-[24px] font-bold leading-none", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, activeDay),
@@ -783,7 +966,7 @@ function DashboardView({ week, weekMeta, updateWeek, history, habits }) {
         const prev = parseFloat(lastWeek.finalAlonsoIndex);
         trend = finalIdx > prev ? "↑ Improving" : finalIdx < prev ? "↓ Declining" : "→ Stable";
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement(Card, { className: "mb-4" },
             React.createElement("div", { className: "px-4 pt-4 pb-3" },
                 React.createElement(BigStat, { label: `Week ${weekMeta.num} · ${fmtDateShort(weekMeta.monday)} – ${fmtDateShort(weekMeta.sunday)}`, value: pct(calcIndex), sub: "Calculated index" })),
@@ -926,7 +1109,7 @@ function CouncilView({ week, weekMeta, updateWeek, objectives, setObjectives, pr
         setWarned(false);
         setStep(step + 1);
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-one" },
         React.createElement("div", { className: "flex items-center justify-between mb-2" },
             React.createElement("span", { className: "text-[11px] font-medium", style: { color: TEXT_MUTED, fontFamily: FONT_DISPLAY, letterSpacing: 0.5 } }, "STRATEGIC COUNCIL"),
             React.createElement("span", { className: "text-[11px] font-semibold", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } },
@@ -1086,7 +1269,7 @@ function WeekLandingView({ weekMeta, week, history, allWeeks, weekIndex, habits,
     const bestPillar = pillarAverages.length ? pillarAverages.reduce((a, b) => (b.avg > a.avg ? b : a)) : null;
     const thisWeekStarted = Object.keys(week.results || {}).length > 0 || Object.values(week.council || {}).some((v) => typeof v === "string" && v.trim());
     const buttonLabel = week.reviewCompleted ? "Review completed — reopen" : thisWeekStarted ? "Continue Weekly Review" : "Start Weekly Review";
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "text-[22px] font-bold leading-none mb-1", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } },
             "Week ",
             weekMeta.num),
@@ -1132,7 +1315,7 @@ function CampaignLogView({ allWeeks, weekIndex, habits, onBack }) {
             const hs = activeHabitsForPillar(habits, p.name);
             return { p, hs, score: pillarCompliance(hs, openWeek.results) };
         });
-        return (React.createElement("div", { className: "pb-4" },
+        return (React.createElement("div", { className: "pb-4 lc-cols" },
             React.createElement(BackHeader, { title: `Week ${openWeek.weekNum}`, onBack: () => setOpenWeekId(null) }),
             React.createElement("div", { className: "text-[11.5px] mb-3", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
                 fmtDate(openWeek.start),
@@ -1175,7 +1358,7 @@ function CampaignLogView({ allWeeks, weekIndex, habits, onBack }) {
                     React.createElement("div", { className: "text-[13px]", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, (((_c = openWeek.council) === null || _c === void 0 ? void 0 : _c.gratitude) || []).filter(Boolean).join(" · ") || "—")))));
     }
     const sorted = [...weekIndex].reverse();
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement(BackHeader, { title: "Campaign Log", onBack: onBack }),
         React.createElement("div", { className: "text-[12px] mb-3", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Every week you've tracked, for reflection."),
         sorted.length === 0 && React.createElement("div", { className: "text-[12px] p-4 rounded-xl text-center", style: { background: SURFACE, color: TEXT_MUTED, fontFamily: FONT_BODY } }, "No weeks logged yet."),
@@ -1300,7 +1483,7 @@ function GuidedWeeklyReview({ week, weekMeta, updateWeek, habits, objectives, se
         updateWeek((w) => ({ ...w, reviewCompleted: true }));
         setStep(step + 1);
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-one" },
         React.createElement("div", { className: "flex items-center justify-between mb-2" },
             React.createElement("button", { onClick: onExit, className: "text-[11px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Exit"),
             React.createElement("span", { className: "text-[11px] font-semibold", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } },
@@ -1531,7 +1714,7 @@ function DrillEditPanel({ habit, defaultGoalId, defaultProjectId, habits, setHab
         }
         onDone();
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-one" },
         React.createElement(BackHeader, { title: isNew ? "New drill" : "Edit drill", onBack: onDone }),
         React.createElement("div", { className: "flex items-start gap-2 px-3.5 py-2.5 rounded-xl mb-3", style: { background: GREEN_LIGHT } },
             React.createElement(Repeat, { size: 13, color: "#2F4A22", style: { marginTop: 1, flexShrink: 0 } }),
@@ -1606,7 +1789,7 @@ function MissionDetailView({ mission, goalDesc, goal, projects, setProjects, hab
         const habit = drillPanel === "new" ? null : habits.find((h) => h.id === drillPanel);
         return React.createElement(DrillEditPanel, { habit: habit, defaultGoalId: mission.linkedGoalId, defaultProjectId: mission.id, habits: habits, setHabits: setHabits, projects: projects, objectives: objectives, onDone: () => setDrillPanel(null), onDelete: (id) => { setHabits(habits.filter((h) => h.id !== id)); setDrillPanel(null); } });
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-one" },
         React.createElement(BackHeader, { title: "Mission", onBack: onBack }),
         goalDesc && (React.createElement("div", { className: "flex items-center gap-1.5 mb-2 px-1 text-[11.5px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
             React.createElement(Target, { size: 12 }),
@@ -1840,7 +2023,7 @@ function GoalDetailView({ goal, objectives, setObjectives, projects, setProjects
     }
     const log = buildAllActions(allWeeks, logStatus).filter((e) => e.goalId === goal.id);
     function setLogEntryStatus(entryId, status) { setLogStatus({ ...logStatus, [entryId]: { status } }); }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-one" },
         React.createElement(BackHeader, { title: "Goal", onBack: onBack }),
         React.createElement(GoalTimeline, { missions: myMissions, habits: habits, goalStart: goal.start, goalEnd: goal.end }),
             goal.end && myMissions.some((m) => m.end && m.end > goal.end) && (React.createElement("div", { className: "flex items-start gap-2 px-3.5 py-3 rounded-xl mb-4", style: { background: AMBER_LIGHT } },
@@ -1970,7 +2153,7 @@ function GoalsView({ objectives, setObjectives, projects, setProjects, habits, s
     const grouped = OBJ_STATUSES
         .map((s) => ({ status: s, items: filtered.filter((o) => o.status === s).sort((a, b) => PRIORITY_LEVELS.indexOf(a.priority) - PRIORITY_LEVELS.indexOf(b.priority)) }))
         .filter((g) => g.items.length > 0);
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "flex items-center justify-between mb-3" },
             React.createElement("div", { className: "text-[18px] font-semibold", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, "Goals"),
             React.createElement("button", { onClick: addObjective, className: "flex items-center gap-1 text-[12px] px-3 py-1.5 rounded-full text-white font-medium", style: { background: OLIVE, fontFamily: FONT_DISPLAY } },
@@ -2024,7 +2207,7 @@ function MissionsView({ projects, setProjects, habits, setHabits, objectives, al
     const statChips = PROJECT_STATUSES.map((s) => ({ status: s, count: projects.filter((p) => p.status === s).length }));
     const filtered = projects.filter((p) => (filterStatus ? p.status === filterStatus : true));
     const grouped = PROJECT_STATUSES.map((s) => ({ status: s, items: filtered.filter((p) => p.status === s) })).filter((g) => g.items.length > 0);
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "text-[18px] font-semibold mb-3", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, "All Missions"),
         React.createElement("div", { className: "flex flex-wrap gap-2 mb-4" }, statChips.map((c) => {
             const active = filterStatus === c.status;
@@ -2078,7 +2261,7 @@ function DrillsView({ habits, setHabits, projects, objectives }) {
     const statChips = HABIT_STATUSES.map((s) => ({ status: s, count: habits.filter((h) => h.status === s).length }));
     const filtered = habits.filter((h) => (filterStatus ? h.status === filterStatus : true));
     const grouped = HABIT_STATUSES.map((s) => ({ status: s, items: filtered.filter((h) => h.status === s) })).filter((g) => g.items.length > 0);
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "flex items-center justify-between mb-3" },
             React.createElement("div", { className: "text-[18px] font-semibold", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, "All Drills"),
             React.createElement("button", { onClick: () => setCreating(true), className: "flex items-center gap-1 text-[12px] px-3 py-1.5 rounded-full text-white font-medium", style: { background: OLIVE, fontFamily: FONT_DISPLAY } },
@@ -2209,7 +2392,7 @@ function LogActionEditor({ action, isNew, weekId, updateAnyWeek, objectives, set
         }
         onDone();
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-one" },
         React.createElement(BackHeader, { title: isNew ? "New action" : "Edit action", onBack: onDone }),
         React.createElement(Card, null,
             React.createElement(Field, { label: "Action" },
@@ -2308,7 +2491,7 @@ function LogView({ allWeeks, weekMeta, logStatus, setLogStatus, objectives, setO
         const habit = habits.find((h) => h.id === a.habitId);
         return { goal, proj, habit };
     }
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "flex items-center justify-between mb-3" },
             React.createElement("div", { className: "text-[18px] font-semibold", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, "Log"),
             React.createElement("button", { onClick: () => setCreating(true), className: "flex items-center gap-1 text-[12px] px-3 py-1.5 rounded-full text-white font-medium", style: { background: OLIVE, fontFamily: FONT_DISPLAY } },
@@ -2429,7 +2612,7 @@ function ReflectView({ objectives, projects, habits, allWeeks, weekIndex, logSta
     const logActionsForStatus = selectedLogStatus ? allActions.filter((a) => a.status === selectedLogStatus) : [];
     const goalsForStatus = selectedGoalStatus ? objectives.filter((o) => o.status === selectedGoalStatus) : [];
     const missionsForStatus = selectedMissionStatus ? projects.filter((p) => p.status === selectedMissionStatus) : [];
-    return (React.createElement("div", { className: "pb-4" },
+    return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "text-[18px] font-semibold mb-3", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, "Reflect"),
         React.createElement("div", { className: "grid grid-cols-2 gap-2.5 mb-2.5" },
             React.createElement(Card, null,
@@ -2710,8 +2893,227 @@ function buildExportText(week, weekMeta, objectives, projects, habits) {
     return lines.join("\n");
 }
 /* ============================================================
+   SYNC SCREEN
+   ============================================================ */
+function SyncStat({ label, value }) {
+    return (React.createElement("div", { className: "flex-1 min-w-[72px]" },
+        React.createElement("div", { className: "text-[21px] font-bold leading-none", style: { fontFamily: FONT_DISPLAY, color: TEXT_PRIMARY } }, value),
+        React.createElement("div", { className: "text-[10.5px] mt-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, label)));
+}
+function SyncNote({ tone, children }) {
+    var map = { warn: { bg: AMBER_LIGHT, fg: "#7A5A12" }, bad: { bg: RED_LIGHT, fg: RED }, good: { bg: GREEN_LIGHT, fg: "#2F4A22" }, info: { bg: KHAKI_LIGHT, fg: OLIVE } };
+    var s = map[tone] || map.info;
+    return React.createElement("div", { className: "mx-4 mb-3 px-3 py-2 rounded-xl text-[12px] leading-snug",
+        style: { background: s.bg, color: s.fg, fontFamily: FONT_BODY } }, children);
+}
+function SyncButton({ label, onClick, kind, disabled, icon: Icon }) {
+    var solid = kind === "solid", danger = kind === "danger";
+    return React.createElement("button", { onClick: onClick, disabled: disabled,
+        className: "flex-1 flex items-center justify-center gap-1.5 text-[12.5px] font-semibold py-2.5 rounded-xl active:scale-[0.98]",
+        style: { fontFamily: FONT_DISPLAY,
+            background: disabled ? "#EFEDE4" : danger ? RED : solid ? OLIVE : KHAKI_LIGHT,
+            color: disabled ? TEXT_MUTED : (danger || solid) ? "#fff" : OLIVE,
+            opacity: disabled ? 0.8 : 1 } },
+        Icon && React.createElement(Icon, { size: 14, color: disabled ? TEXT_MUTED : (danger || solid) ? "#fff" : OLIVE }), label);
+}
+function SyncView({ onClose, cfg, setCfg, wide }) {
+    const [draft, setDraft] = useState(cfg);
+    const [busy, setBusy] = useState("");
+    const [msg, setMsg] = useState(null);
+    const [incoming, setIncoming] = useState(null);
+    const fileRef = useRef(null);
+    const meta = readMeta();
+    const local = snapshotSummary(snapshotAll());
+    const ready = syncConfigured(draft);
+    function set(k, v) { const next = Object.assign({}, draft, { [k]: v }); setDraft(next); }
+    function persist(next) { saveSyncConfig(next); setDraft(next); setCfg(next); }
+    function say(tone, text) { setMsg({ tone: tone, text: text }); }
+
+    async function doPull(force) {
+        setBusy("pull"); setMsg(null);
+        try {
+            const remote = await remoteGet(draft);
+            if (!remote) { say("warn", "Nothing is stored at that destination yet. Push from this device first."); setBusy(""); return; }
+            if (!isLifeCompassSnapshot(remote)) { say("bad", "The destination holds something that is not a Life Compass backup."); setBusy(""); return; }
+            const st = readMeta();
+            const localDirty = !!(st.lastModified && (!st.lastSyncAt || st.lastModified > st.lastSyncAt));
+            if (localDirty && !force) {
+                setIncoming({ snap: remote, source: "remote", conflict: true });
+                say("warn", "This device has changes that were never pushed. Choose below which side to keep.");
+                setBusy(""); return;
+            }
+            downloadSafetyCopy();
+            applySnapshot(remote, "replace");
+            writeMeta({ lastSyncAt: new Date().toISOString(), lastSyncRemote: remote.lastModified });
+            window.location.reload();
+        } catch (e) { say("bad", String(e.message || e)); setBusy(""); }
+    }
+    async function doPush(force) {
+        setBusy("push"); setMsg(null);
+        try {
+            const st = readMeta();
+            if (!force) {
+                const remote = await remoteGet(draft);
+                if (remote && remote.lastModified && st.lastSyncRemote && remote.lastModified !== st.lastSyncRemote) {
+                    say("warn", "The destination was changed by another device on " + fmtStamp(remote.lastModified) + ". Pull first, or use Force push to overwrite it.");
+                    setBusy(""); return;
+                }
+            }
+            const snap = snapshotAll();
+            await remotePut(draft, snap);
+            writeMeta({ lastSyncAt: new Date().toISOString(), lastSyncRemote: snap.lastModified });
+            say("good", "This device's data is now on the destination.");
+        } catch (e) { say("bad", String(e.message || e)); }
+        setBusy("");
+    }
+    function onFile(e) {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const rd = new FileReader();
+        rd.onload = function () {
+            try {
+                const snap = JSON.parse(String(rd.result));
+                if (!isLifeCompassSnapshot(snap)) throw new Error("That file does not look like a Life Compass backup.");
+                setIncoming({ snap: snap, source: "file", conflict: false });
+                setMsg(null);
+            } catch (err) { say("bad", String(err.message || err)); }
+        };
+        rd.readAsText(f);
+        e.target.value = "";
+    }
+    function applyIncoming(mode) {
+        try {
+            downloadSafetyCopy();
+            applySnapshot(incoming.snap, mode);
+            if (incoming.source === "remote") writeMeta({ lastSyncAt: new Date().toISOString(), lastSyncRemote: incoming.snap.lastModified });
+            window.location.reload();
+        } catch (e) { say("bad", String(e.message || e)); }
+    }
+    const inc = incoming ? snapshotSummary(incoming.snap) : null;
+
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 60, background: BG, display: "flex", flexDirection: "column", maxWidth: wide ? 840 : 430, margin: "0 auto" } },
+        React.createElement("div", { style: { background: OLIVE, flexShrink: 0, paddingTop: "calc(0.875rem + env(safe-area-inset-top))" }, className: "px-4 py-3.5 flex items-center gap-2" },
+            React.createElement("button", { onClick: onClose, className: "p-1 -ml-1", "aria-label": "Back" },
+                React.createElement(ChevronLeft, { size: 20, color: "#fff" })),
+            React.createElement("div", null,
+                React.createElement("div", { className: "text-white text-[15px] font-bold tracking-wide", style: { fontFamily: FONT_DISPLAY } }, "SYNC & BACKUP"),
+                React.createElement("div", { className: "text-[10.5px]", style: { color: "#C8BE97", fontFamily: FONT_BODY } }, "Device " + deviceId().replace("dev-", "")))),
+        React.createElement("div", { className: "px-3.5 pt-4 pb-10", style: { flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" } },
+
+            /* ---- what is on this device ---- */
+            React.createElement(Card, { className: "mb-3" },
+                React.createElement(CardHeader, { icon: Compass, title: "ON THIS DEVICE" }),
+                React.createElement("div", { className: "px-4 pb-3 flex gap-2" },
+                    React.createElement(SyncStat, { label: "Goals", value: local.goals }),
+                    React.createElement(SyncStat, { label: "Missions", value: local.missions }),
+                    React.createElement(SyncStat, { label: "Drills", value: local.drills }),
+                    React.createElement(SyncStat, { label: local.weeks === 1 ? "Week" : "Weeks", value: local.weeks })),
+                React.createElement("div", { className: "px-4 pb-3.5 text-[11.5px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                    "Last change " + fmtStamp(meta.lastModified) + " · last sync " + fmtStamp(meta.lastSyncAt))),
+
+            msg && React.createElement(SyncNote, { tone: msg.tone }, msg.text),
+
+            /* ---- incoming snapshot waiting for a decision ---- */
+            incoming && React.createElement(Card, { className: "mb-3", style: { border: "1px solid " + AMBER } },
+                React.createElement(CardHeader, { icon: AlertTriangle, title: incoming.conflict ? "TWO VERSIONS TO RECONCILE" : "BACKUP READY TO RESTORE" }),
+                React.createElement("div", { className: "px-4 pb-2 text-[12px] leading-relaxed", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } },
+                    "Incoming: " + inc.goals + " goals · " + inc.missions + " missions · " + inc.drills + " drills · " + inc.weeks + " weeks" +
+                        (inc.first ? " (" + inc.first + " → " + inc.last + ")" : ""),
+                    React.createElement("br", null),
+                    "Saved " + fmtStamp(inc.lastModified) + (inc.device ? " on device " + String(inc.device).replace("dev-", "") : "")),
+                React.createElement(SyncNote, { tone: "info" }, "A copy of this device's current data downloads automatically before anything is overwritten."),
+                React.createElement("div", { className: "px-4 pb-4 flex gap-2" },
+                    React.createElement(SyncButton, { label: "Merge", kind: "solid", icon: Link2, onClick: () => applyIncoming("merge") }),
+                    React.createElement(SyncButton, { label: "Replace", kind: "danger", icon: ArrowRight, onClick: () => applyIncoming("replace") }),
+                    React.createElement(SyncButton, { label: "Cancel", onClick: () => { setIncoming(null); setMsg(null); } })),
+                React.createElement("div", { className: "px-4 pb-4 text-[11px] leading-snug", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                    "Merge keeps everything this device has and lets the incoming version win where both hold the same record. Replace makes this device an exact copy of the incoming version.")),
+
+            /* ---- backup file ---- */
+            React.createElement(Card, { className: "mb-3" },
+                React.createElement(CardHeader, { icon: Download, title: "BACKUP FILE" }),
+                React.createElement("div", { className: "px-4 pb-2 text-[12px] leading-relaxed", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } },
+                    "One file with every goal, mission, drill and week. Works with no account and no internet."),
+                React.createElement("div", { className: "px-4 pb-4 flex gap-2" },
+                    React.createElement(SyncButton, { label: "Save backup", kind: "solid", icon: Download,
+                        onClick: () => { downloadText(backupFilename(), JSON.stringify(snapshotAll(), null, 2)); say("good", "Backup saved to this device's downloads."); } }),
+                    React.createElement(SyncButton, { label: "Restore", icon: Upload, onClick: () => fileRef.current && fileRef.current.click() })),
+                React.createElement("input", { ref: fileRef, type: "file", accept: "application/json,.json", onChange: onFile, style: { display: "none" } })),
+
+            /* ---- automatic sync ---- */
+            React.createElement(Card, { className: "mb-3" },
+                React.createElement(CardHeader, { icon: RefreshCw, title: "AUTOMATIC SYNC" }),
+                React.createElement("div", { className: "px-4 pb-1 text-[12px] leading-relaxed", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } },
+                    "Keeps the phone and the computer on the same data through a destination you own. Nothing leaves this device until this is filled in."),
+                React.createElement("div", { className: "px-4 py-2" },
+                    React.createElement(SegmentedControl, { value: draft.provider, onChange: (v) => set("provider", v), options: SYNC_PROVIDERS })),
+                draft.provider === "gist"
+                    ? React.createElement("div", null,
+                        React.createElement(Field, { label: "Gist ID" },
+                            React.createElement(TextInput, { value: draft.gistId, onChange: (e) => set("gistId", e.target.value), placeholder: "paste it from the gist address", autoCapitalize: "off", autoCorrect: "off", spellCheck: false })),
+                        React.createElement(Field, { label: "GitHub token (gist access)" },
+                            React.createElement(TextInput, { type: "password", value: draft.token, onChange: (e) => set("token", e.target.value), placeholder: "github_pat_…", autoCapitalize: "off", autoCorrect: "off", spellCheck: false })))
+                    : React.createElement("div", null,
+                        React.createElement(Field, { label: "Sync URL (GET returns it, PUT stores it)" },
+                            React.createElement(TextInput, { value: draft.url, onChange: (e) => set("url", e.target.value), placeholder: "https://…", autoCapitalize: "off", autoCorrect: "off", spellCheck: false })),
+                        React.createElement(Field, { label: "Extra headers — one per line, Name: value" },
+                            React.createElement(TextArea, { rows: 2, value: draft.header, onChange: (e) => set("header", e.target.value), placeholder: "X-Master-Key: …", autoCapitalize: "off", autoCorrect: "off", spellCheck: false }))),
+                React.createElement("div", { className: "px-4 py-3 flex items-center justify-between border-b", style: { borderColor: "#F1EFE5" } },
+                    React.createElement("div", null,
+                        React.createElement("div", { className: "text-[12.5px] font-semibold", style: { color: TEXT_PRIMARY, fontFamily: FONT_DISPLAY } }, "Sync in the background"),
+                        React.createElement("div", { className: "text-[11px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Pull on open \u00B7 push after a change")),
+                    React.createElement("button", { onClick: () => persist(Object.assign({}, draft, { on: !draft.on })), disabled: !ready,
+                        "aria-label": "Toggle background sync",
+                        style: { width: 46, height: 27, borderRadius: 999, flexShrink: 0, position: "relative",
+                            background: draft.on && ready ? GREEN : "#DDD9CC", opacity: ready ? 1 : 0.5, transition: "background .15s" } },
+                        React.createElement("span", { style: { position: "absolute", top: 3, left: draft.on && ready ? 22 : 3, width: 21, height: 21,
+                            borderRadius: "50%", background: "#fff", boxShadow: "0 1px 2px rgba(0,0,0,.2)", transition: "left .15s" } }))),
+                React.createElement("div", { className: "px-4 py-3 flex gap-2" },
+                    React.createElement(SyncButton, { label: busy === "push" ? "Pushing…" : "Push now", kind: "solid", disabled: !ready || !!busy, onClick: () => { persist(draft); doPush(false); } }),
+                    React.createElement(SyncButton, { label: busy === "pull" ? "Pulling…" : "Pull now", disabled: !ready || !!busy, onClick: () => { persist(draft); doPull(false); } })),
+                React.createElement("div", { className: "px-4 pb-3 text-[11px] leading-snug", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                    "Push sends this device's data to the destination. Pull brings the destination's data here."),
+                React.createElement("div", { className: "px-4 pb-4 flex items-center gap-3 text-[11.5px]", style: { fontFamily: FONT_BODY } },
+                    React.createElement("span", { style: { color: TEXT_MUTED } }, "Overwrite the other side:"),
+                    React.createElement("button", { disabled: !ready || !!busy, onClick: () => { persist(draft); doPush(true); },
+                        style: { color: ready && !busy ? RED : TEXT_MUTED, fontWeight: 600, textDecoration: "underline" } }, "Force push"),
+                    React.createElement("button", { disabled: !ready || !!busy, onClick: () => { persist(draft); doPull(true); },
+                        style: { color: ready && !busy ? RED : TEXT_MUTED, fontWeight: 600, textDecoration: "underline" } }, "Force pull"))),
+
+            /* ---- how to set it up ---- */
+            React.createElement(Card, { className: "mb-3" },
+                React.createElement(CardHeader, { icon: BookOpen, title: "SETTING UP A GIST" }),
+                React.createElement("div", { className: "px-4 pb-4 text-[12px] leading-relaxed", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } },
+                    React.createElement("div", { className: "mb-1.5" }, "1. On gist.github.com, create a ", React.createElement("b", null, "secret"), " gist with the filename ", React.createElement("b", null, GIST_FILE), " and ", React.createElement("b", null, "{}"), " as the content."),
+                    React.createElement("div", { className: "mb-1.5" }, "2. Copy the long code at the end of its address — that is the Gist ID."),
+                    React.createElement("div", { className: "mb-1.5" }, "3. In GitHub settings, create a token with gist access and paste it above."),
+                    React.createElement("div", { className: "mb-1.5" }, "4. Push from the device that has the real data, then pull on the other one."),
+                    React.createElement("div", { className: "mt-2.5 pt-2.5 border-t", style: { borderColor: "#F1EFE5", color: TEXT_MUTED } },
+                        "A secret gist is not listed publicly, but anyone with its address can read it, and the token is kept in this browser only. Keep the backup file habit either way — it is the copy nobody else can touch."))))));
+}
+/* ============================================================
    MAIN APP
    ============================================================ */
+/* A real window gets the desktop shell: navigation down the left and a content
+   area that uses the width. Narrow windows keep the phone layout. */
+function useIsDesktop() {
+    const [wide, setWide] = useState(function () {
+        try { return window.matchMedia("(min-width: 1024px)").matches; } catch (e) { return false; }
+    });
+    useEffect(function () {
+        var mq;
+        try { mq = window.matchMedia("(min-width: 1024px)"); } catch (e) { return; }
+        function onChange(e) { setWide(e.matches); }
+        setWide(mq.matches);
+        if (mq.addEventListener) mq.addEventListener("change", onChange);
+        else if (mq.addListener) mq.addListener(onChange);
+        return function () {
+            if (mq.removeEventListener) mq.removeEventListener("change", onChange);
+            else if (mq.removeListener) mq.removeListener(onChange);
+        };
+    }, []);
+    return wide;
+}
 const TABS = [
     { key: "today", label: "Today", icon: Sun },
     { key: "week", label: "Week", icon: LayoutDashboard },
@@ -2729,6 +3131,15 @@ function LifeCompassApp() {
     const [weekIndex, setWeekIndex] = useState([]);
     const [logStatus, setLogStatusState] = useState({});
     const [allWeeksData, setAllWeeksData] = useState({});
+    const isDesktop = useIsDesktop();
+    const [syncOpen, setSyncOpen] = useState(false);
+    const [syncCfg, setSyncCfg] = useState(() => loadSyncConfig());
+    const [syncDot, setSyncDot] = useState(null);
+    const syncGate = useRef({ ready: false, conflict: false, lastPushed: null });
+    const pushTimer = useRef(null);
+    /* Switching tabs should start at the top of the new one, not wherever the
+       previous tab happened to be scrolled to. */
+    const contentRef = useRef(null);
     const nowRef = useRef(new Date());
     const weekMeta = weekIdFor(nowRef.current);
     const todayName = DAY_NAMES[(nowRef.current.getDay() + 6) % 7] || null;
@@ -2816,9 +3227,141 @@ function LifeCompassApp() {
             setAllWeeksData(obj);
         })();
     }, [weekIndex]);
+    /* Opt-in background sync. The pull runs once this device's data is loaded;
+       pushing waits until that pull has settled, so a device that has just been
+       set up cannot overwrite the destination with its seed data. */
+    useEffect(() => {
+        if (!loaded)
+            return;
+        if (!syncCfg.on || !syncConfigured(syncCfg)) {
+            syncGate.current.ready = false;
+            setSyncDot(null);
+            return;
+        }
+        let cancelled = false;
+        syncGate.current.conflict = false;
+        setSyncDot(KHAKI);
+        (async () => {
+            try {
+                const remote = await remoteGet(syncCfg);
+                if (cancelled)
+                    return;
+                if (!remote) {
+                    /* The destination is still empty, so turning sync on from the
+                       device that holds the data seeds it instead of waiting for
+                       the next edit. */
+                    const seed = snapshotAll();
+                    await remotePut(syncCfg, seed);
+                    if (cancelled)
+                        return;
+                    writeMeta({ lastSyncAt: new Date().toISOString(), lastSyncRemote: seed.lastModified });
+                    setSyncDot(GREEN);
+                    return;
+                }
+                if (!isLifeCompassSnapshot(remote)) {
+                    setSyncDot(RED);
+                    return;
+                }
+                const st = readMeta();
+                if (remote.lastModified && remote.lastModified !== st.lastSyncRemote) {
+                    const localDirty = !!(st.lastModified && (!st.lastSyncAt || st.lastModified > st.lastSyncAt));
+                    if (localDirty) {
+                        syncGate.current.conflict = true;
+                        setSyncDot(AMBER);
+                        return;
+                    }
+                    applySnapshot(remote, "replace");
+                    writeMeta({ lastSyncAt: new Date().toISOString(), lastSyncRemote: remote.lastModified });
+                    window.location.reload();
+                    return;
+                }
+                setSyncDot(GREEN);
+            }
+            catch (e) {
+                if (!cancelled)
+                    setSyncDot(RED);
+            }
+            finally {
+                if (!cancelled) {
+                    syncGate.current.ready = true;
+                    syncGate.current.lastPushed = readMeta().lastModified;
+                }
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [loaded, syncCfg]);
+    useEffect(() => {
+        if (!loaded || !syncCfg.on || !syncConfigured(syncCfg))
+            return;
+        if (!syncGate.current.ready || syncGate.current.conflict)
+            return;
+        const stamp = readMeta().lastModified;
+        if (!stamp || stamp === syncGate.current.lastPushed)
+            return;
+        if (pushTimer.current)
+            clearTimeout(pushTimer.current);
+        pushTimer.current = setTimeout(async () => {
+            try {
+                setSyncDot(KHAKI);
+                const snap = snapshotAll();
+                await remotePut(syncCfg, snap);
+                writeMeta({ lastSyncAt: new Date().toISOString(), lastSyncRemote: snap.lastModified });
+                syncGate.current.lastPushed = snap.lastModified;
+                setSyncDot(GREEN);
+            }
+            catch (e) {
+                setSyncDot(RED);
+            }
+        }, 4000);
+        return () => { if (pushTimer.current)
+            clearTimeout(pushTimer.current); };
+    }, [objectives, projects, habits, logStatus, week, loaded, syncCfg]);
+    useEffect(() => { if (contentRef.current)
+        contentRef.current.scrollTop = 0; }, [tab]);
     const mergedWeeksForLog = { ...allWeeksData, ...weeks };
     if (!loaded) {
         return React.createElement("div", { className: "p-6 text-center text-[13px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Loading Life Compass...");
+    }
+    const weekLine = ["Week ", weekMeta.num, " \u00B7 ", fmtDateShort(weekMeta.monday), "\u2013", fmtDateShort(weekMeta.sunday)];
+    function exportWeek() { downloadText(`life-compass-week-${weekMeta.num}.txt`, buildExportText(week, weekMeta, objectives, projects, habits)); }
+    const panes = (React.createElement("div", { ref: contentRef, className: "lc-content " + (isDesktop ? "px-9 pt-7 pb-10" : "px-3.5 pt-4"), style: { flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" } },
+        React.createElement("div", { style: { display: tab === "today" ? "block" : "none" } },
+            React.createElement(TodayView, { week: week, weekMeta: weekMeta, todayName: validToday, updateWeek: updateWeek, objectives: objectives, allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus })),
+        React.createElement("div", { style: { display: tab === "week" ? "block" : "none" } },
+            React.createElement(WeekView, { week: week, weekMeta: weekMeta, updateWeek: updateWeek, history: history, habits: habits, setHabits: setHabitsState, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, onGoToGoals: () => setTab("plan"), allWeeks: mergedWeeksForLog, weekIndex: weekIndex })),
+        React.createElement("div", { style: { display: tab === "plan" ? "block" : "none" } },
+            React.createElement(PlanView, { objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, habits: habits, setHabits: setHabitsState, allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus, updateAnyWeek: updateAnyWeek, currentWeekId: weekMeta.id })),
+        React.createElement("div", { style: { display: tab === "log" ? "block" : "none" } },
+            React.createElement(LogView, { allWeeks: mergedWeeksForLog, weekMeta: weekMeta, logStatus: logStatus, setLogStatus: setLogStatus, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, habits: habits, setHabits: setHabitsState, updateAnyWeek: updateAnyWeek })),
+        React.createElement("div", { style: { display: tab === "reflect" ? "block" : "none" } },
+            React.createElement(ReflectView, { objectives: objectives, projects: projects, habits: habits, allWeeks: mergedWeeksForLog, weekIndex: weekIndex, logStatus: logStatus }))));
+    if (isDesktop) {
+        const sideItem = (active) => ({ background: active ? "rgba(255,255,255,0.13)" : "transparent" });
+        const sideText = (active, size) => ({ color: active ? "#FFFFFF" : "#A7B291", fontWeight: active ? 700 : 500, fontFamily: FONT_DISPLAY, letterSpacing: 0.3, fontSize: size });
+        return (React.createElement("div", { className: "lc-desk", style: { fontFamily: FONT_BODY, background: BG, height: "100%", display: "flex", flexDirection: "row", overflow: "hidden" } },
+            React.createElement("style", null, FONT_IMPORT),
+            React.createElement("div", { style: { width: 238, flexShrink: 0, background: OLIVE, display: "flex", flexDirection: "column", padding: "26px 14px 18px" } },
+                React.createElement("div", { className: "px-3 mb-7" },
+                    React.createElement("div", { className: "text-white text-[18px] font-bold tracking-wide", style: { fontFamily: FONT_DISPLAY } }, "LIFE COMPASS"),
+                    React.createElement("div", { className: "text-[11px] mt-1", style: { color: "#C8BE97", fontFamily: FONT_BODY } }, weekLine)),
+                React.createElement("div", { className: "flex flex-col gap-1" }, TABS.map((t) => {
+                    const Icon = t.icon;
+                    const active = tab === t.key;
+                    return (React.createElement("button", { key: t.key, onClick: () => setTab(t.key), className: "flex items-center gap-3 px-3 py-2.5 rounded-xl text-left", style: sideItem(active) },
+                        React.createElement(Icon, { size: 17, color: active ? "#FFFFFF" : "#A7B291" }),
+                        React.createElement("span", { style: sideText(active, 13.5) }, t.label)));
+                })),
+                React.createElement("div", { style: { flex: 1 } }),
+                React.createElement("div", { className: "flex flex-col gap-1" },
+                    React.createElement("button", { onClick: () => setSyncOpen(true), className: "flex items-center gap-3 px-3 py-2.5 rounded-xl text-left" },
+                        React.createElement(RefreshCw, { size: 16, color: "#A7B291" }),
+                        React.createElement("span", { style: sideText(false, 12.5) }, "Sync & backup"),
+                        syncDot && React.createElement("span", { style: { width: 8, height: 8, borderRadius: "50%", background: syncDot } })),
+                    React.createElement("button", { onClick: exportWeek, className: "flex items-center gap-3 px-3 py-2.5 rounded-xl text-left" },
+                        React.createElement(Download, { size: 16, color: "#A7B291" }),
+                        React.createElement("span", { style: sideText(false, 12.5) }, "Export week")))),
+            React.createElement("div", { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column" } }, panes),
+            syncOpen && React.createElement(SyncView, { onClose: () => setSyncOpen(false), cfg: syncCfg, setCfg: setSyncCfg, wide: true })));
     }
     return (React.createElement("div", { style: { maxWidth: 430, margin: "0 auto", fontFamily: FONT_BODY, background: BG, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" } },
         React.createElement("style", null, FONT_IMPORT),
@@ -2832,19 +3375,13 @@ function LifeCompassApp() {
                     fmtDateShort(weekMeta.monday),
                     "\u2013",
                     fmtDateShort(weekMeta.sunday))),
-            React.createElement("button", { onClick: () => downloadText(`life-compass-week-${weekMeta.num}.txt`, buildExportText(week, weekMeta, objectives, projects, habits)), className: "p-2.5 rounded-full", style: { background: "rgba(255,255,255,0.15)" }, "aria-label": "Export week" },
-                React.createElement(Download, { size: 16, color: "#fff" }))),
-        React.createElement("div", { className: "px-3.5 pt-4", style: { flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" } },
-            React.createElement("div", { style: { display: tab === "today" ? "block" : "none" } },
-                React.createElement(TodayView, { week: week, weekMeta: weekMeta, todayName: validToday, updateWeek: updateWeek, objectives: objectives, allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus })),
-            React.createElement("div", { style: { display: tab === "week" ? "block" : "none" } },
-                React.createElement(WeekView, { week: week, weekMeta: weekMeta, updateWeek: updateWeek, history: history, habits: habits, setHabits: setHabitsState, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, onGoToGoals: () => setTab("plan"), allWeeks: mergedWeeksForLog, weekIndex: weekIndex })),
-            React.createElement("div", { style: { display: tab === "plan" ? "block" : "none" } },
-                React.createElement(PlanView, { objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, habits: habits, setHabits: setHabitsState, allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus, updateAnyWeek: updateAnyWeek, currentWeekId: weekMeta.id })),
-            React.createElement("div", { style: { display: tab === "log" ? "block" : "none" } },
-                React.createElement(LogView, { allWeeks: mergedWeeksForLog, weekMeta: weekMeta, logStatus: logStatus, setLogStatus: setLogStatus, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, habits: habits, setHabits: setHabitsState, updateAnyWeek: updateAnyWeek })),
-            React.createElement("div", { style: { display: tab === "reflect" ? "block" : "none" } },
-                React.createElement(ReflectView, { objectives: objectives, projects: projects, habits: habits, allWeeks: mergedWeeksForLog, weekIndex: weekIndex, logStatus: logStatus }))),
+            React.createElement("div", { className: "flex items-center gap-2" },
+                React.createElement("button", { onClick: () => setSyncOpen(true), className: "p-2.5 rounded-full", style: { background: "rgba(255,255,255,0.15)", position: "relative" }, "aria-label": "Sync and backup" },
+                    React.createElement(RefreshCw, { size: 16, color: "#fff" }),
+                    syncDot && React.createElement("span", { style: { position: "absolute", top: 3, right: 3, width: 9, height: 9, borderRadius: "50%", background: syncDot, border: "1.5px solid " + OLIVE } })),
+                React.createElement("button", { onClick: exportWeek, className: "p-2.5 rounded-full", style: { background: "rgba(255,255,255,0.15)" }, "aria-label": "Export week" },
+                    React.createElement(Download, { size: 16, color: "#fff" })))),
+        panes,
         React.createElement("div", { className: "flex border-t pb-1 pt-1", style: { background: SURFACE, borderColor: BORDER, flexShrink: 0, paddingBottom: "calc(0.25rem + env(safe-area-inset-bottom))" } }, TABS.map((t) => {
             const Icon = t.icon;
             const active = tab === t.key;
@@ -2852,7 +3389,8 @@ function LifeCompassApp() {
                 React.createElement("span", { className: "flex items-center justify-center rounded-full", style: { width: 34, height: 34, background: active ? KHAKI_LIGHT : "transparent" } },
                     React.createElement(Icon, { size: 18, color: active ? OLIVE : "#B0AC9C" })),
                 React.createElement("span", { className: "text-[10px]", style: { color: active ? OLIVE : "#B0AC9C", fontWeight: active ? 700 : 500, fontFamily: FONT_DISPLAY } }, t.label)));
-        }))));
+        })),
+        syncOpen && React.createElement(SyncView, { onClose: () => setSyncOpen(false), cfg: syncCfg, setCfg: setSyncCfg, wide: false })));
 }
 const { useState: _us } = React;
 class AppErrorBoundary extends React.Component {
