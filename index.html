@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Life Compass</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -52,7 +52,7 @@
 <noscript><div style="padding:40px 24px;text-align:center;color:#7A2426">JavaScript is turned off. Turn it on in Settings → Safari to use Life Compass.</div></noscript>
 <div id="boot">
   <div style="font-size:22px;font-weight:700;color:#3C4A2E;letter-spacing:.5px">LIFE COMPASS</div>
-  <div style="margin-top:6px">Loading… <b>build 23</b></div>
+  <div style="margin-top:6px">Loading… <b>build 28</b></div>
   <div id="bootdetail" style="margin-top:10px;font-size:12px;color:#A8A496"></div>
 </div>
 
@@ -231,7 +231,7 @@ input::placeholder, textarea::placeholder { color: #A8A496 !important; font-styl
   columns: 2; column-gap: 18px; }
 .lc-desk .lc-cols > * { margin-bottom: 16px; }
 /* Titles and filter rows run across both columns; the cards below them flow. */
-.lc-desk .lc-cols > :first-child, .lc-desk .lc-cols > .flex { column-span: all; }
+.lc-desk .lc-cols > :first-child, .lc-desk .lc-cols > .flex, .lc-desk .lc-cols > .lc-span { column-span: all; }
 /* A card may never be cut in half by the gutter. */
 .lc-desk .lc-cols .rounded-2xl, .lc-desk .lc-cols .rounded-xl { break-inside: avoid; }
 .lc-desk .lc-seg { max-width: 460px; margin-left: auto; margin-right: auto; }
@@ -768,8 +768,39 @@ function emptyDay() {
     return {
         big3: ["", "", ""], big3Source: [null, null, null], big3Status: ["", "", ""], reflection: "", tomorrowBig3: ["", "", ""],
         big3Pillar: ["", "", ""], big3GoalId: ["", "", ""], big3ProjectId: ["", "", ""], big3HabitId: ["", "", ""], big3Date: ["", "", ""],
-        hardThing: "", hardThingDone: false,
+        hardThing: "", hardThingDone: false, drillsDone: {},
     };
+}
+/* MUSTER — the daily roll call of drills.
+   A daily drill is answered every day. A weekly or monthly one is answered once
+   in the week, so a tick on any day of it stands for the whole week; that is
+   also why the two are counted differently when the rate is worked out. */
+function musterDrills(habits) {
+    return (habits || []).filter((h) => h.status === "Active");
+}
+function drillTickedToday(week, dayName, habit) {
+    const d = (week.daily && week.daily[dayName]) || {};
+    if (habit.frequency === "Daily") return !!(d.drillsDone && d.drillsDone[habit.id]);
+    return DAY_NAMES.some((n) => { const x = (week.daily && week.daily[n]) || {}; return !!(x.drillsDone && x.drillsDone[habit.id]); });
+}
+function musterRate(week, habits, daysElapsed) {
+    const drills = musterDrills(habits);
+    if (!drills.length) return null;
+    const daily = drills.filter((h) => h.frequency === "Daily");
+    const periodic = drills.filter((h) => h.frequency !== "Daily");
+    const days = Math.max(1, Math.min(6, daysElapsed));
+    let done = 0;
+    DAY_NAMES.slice(0, days).forEach((n) => {
+        const d = (week.daily && week.daily[n]) || {};
+        daily.forEach((h) => { if (d.drillsDone && d.drillsDone[h.id]) done++; });
+    });
+    let periodicDone = 0;
+    periodic.forEach((h) => {
+        if (DAY_NAMES.some((n) => { const x = (week.daily && week.daily[n]) || {}; return x.drillsDone && x.drillsDone[h.id]; })) periodicDone++;
+    });
+    const possible = daily.length * days + periodic.length;
+    if (!possible) return null;
+    return { done: done + periodicDone, possible, pct: Math.round(((done + periodicDone) / possible) * 100) };
 }
 function normalizeWeek(w, weekMeta) {
     if (!w || typeof w !== "object") return w;
@@ -778,7 +809,10 @@ function normalizeWeek(w, weekMeta) {
     out.daily = Object.assign({}, base.daily);
     DAY_NAMES.forEach((d) => {
         const src = w.daily && w.daily[d];
-        if (src && typeof src === "object") out.daily[d] = Object.assign(emptyDay(), src);
+        if (src && typeof src === "object") {
+            out.daily[d] = Object.assign(emptyDay(), src);
+            out.daily[d].drillsDone = Object.assign({}, src.drillsDone || {});
+        }
     });
     out.council = Object.assign({}, base.council, w.council || {});
     const pr = (w.council && w.council.priorities) || [];
@@ -1040,12 +1074,20 @@ function StatusTag({ label, rag, size }) {
             border: filled ? "1px solid transparent" : "1px " + (idea ? "dashed" : "solid") + " " + c },
     }, label);
 }
+/* Relative luminance, so ink laid over a colour can pick itself. */
+function luminanceOf(hex) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || ""));
+    if (!m) return 0;
+    const f = (v) => { const x = parseInt(v, 16) / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(m[1]) + 0.7152 * f(m[2]) + 0.0722 * f(m[3]);
+}
+function inkOn(bg) { return luminanceOf(bg) > 0.33 ? "#17200F" : "#FFFFFF"; }
 /* A front's insignia: a roman numeral on a shield, in the front's own colour. */
 function FrontBadge({ front, size }) {
     const s = size || 19;
     return React.createElement("span", {
         style: { display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-            width: s, height: Math.round(s * 1.14), background: front.color, color: "#FFFFFF",
+            width: s, height: Math.round(s * 1.14), background: front.color, color: inkOn(front.color),
             fontFamily: FONT_DISPLAY, fontSize: Math.max(8, Math.round(s * 0.44)), fontWeight: 700, lineHeight: 1,
             paddingBottom: Math.round(s * 0.12), letterSpacing: 0.2,
             clipPath: "polygon(0 0, 100% 0, 100% 66%, 50% 100%, 0 66%)" },
@@ -1092,8 +1134,38 @@ function Field({ label, children }) {
         React.createElement("div", { className: "text-[11px] mb-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, label),
         children));
 }
+/* Enter walks to the next field rather than dropping the keyboard, so a form
+   can be filled in one run without reaching for the screen between lines. */
+function focusNextField(el) {
+    try {
+        const root = document.querySelector(".lc-content") || document;
+        const fields = Array.prototype.slice.call(root.querySelectorAll("input, select, textarea"))
+            .filter((f) => !f.disabled && !f.readOnly && f.offsetParent !== null);
+        const i = fields.indexOf(el);
+        if (i >= 0 && i < fields.length - 1) fields[i + 1].focus();
+        else el.blur();
+    }
+    catch (e) { try { el.blur(); } catch (e2) { } }
+}
+function onFieldKeyDown(props) {
+    return (e) => {
+        if (props.onKeyDown) props.onKeyDown(e);
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); focusNextField(e.target); }
+    };
+}
 function TextInput(props) {
-    return React.createElement("input", { ...props, className: `w-full text-[14px] outline-none bg-transparent ${props.className || ""}`, style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } });
+    /* A date field shows nothing at all on iOS until it holds a value, so it
+       carries its own calendar mark and reads as a date before it has one. */
+    if (props.type === "date") {
+        const { className, style, ...rest } = props;
+        return React.createElement("div", { className: `w-full flex items-center gap-1.5 ${className || ""}`, style: Object.assign({ minWidth: 0 }, style) },
+            React.createElement(CalendarClock, { size: 13, color: props.value ? OLIVE_INK : TEXT_MUTED, style: { flexShrink: 0 } }),
+            React.createElement("input", { ...rest, onKeyDown: onFieldKeyDown(props),
+                className: "flex-1 min-w-0 text-[14px] outline-none bg-transparent",
+                style: { color: props.value ? TEXT_PRIMARY : TEXT_MUTED, fontFamily: FONT_BODY } }));
+    }
+    return React.createElement("input", { ...props, enterKeyHint: props.enterKeyHint || "next", onKeyDown: onFieldKeyDown(props),
+        className: `w-full text-[14px] outline-none bg-transparent ${props.className || ""}`, style: Object.assign({ color: TEXT_PRIMARY, fontFamily: FONT_BODY }, props.style) });
 }
 function TextArea(props) {
     return React.createElement("textarea", { ...props, className: `w-full text-[14px] outline-none bg-transparent resize-none ${props.className || ""}`, style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } });
@@ -1170,10 +1242,11 @@ function BigStat({ label, value, sub }) {
 /* ============================================================
    TODAY / DAILY VIEW
    ============================================================ */
-function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives, allWeeks, logStatus, setLogStatus }) {
+function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives, projects, habits, setHabits, allWeeks, logStatus, setLogStatus, onGoToMissions, onGoToLog }) {
     var _a;
     const [activeDay, setActiveDay] = useState(todayName || "Monday");
     const [pickerOpenFor, setPickerOpenFor] = useState(null);
+    const [drillEditor, setDrillEditor] = useState(null);
     const [tomPickerFor, setTomPickerFor] = useState(null);
     const day = week.daily[activeDay] || emptyDay();
     /* The Hard Thing cannot be rewritten after nine, and only on its own day:
@@ -1188,7 +1261,6 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
     const dayDate = addDays(weekMeta.monday, dayNum);
     const prevDay = dayNum > 0 ? DAY_NAMES[dayNum - 1] : null;
     const lastNight = prevDay ? ((_a = week.daily[prevDay]) === null || _a === void 0 ? void 0 : _a.tomorrowBig3) || ["", "", ""] : null;
-    const activeObjectives = objectives.filter((o) => o.status === "Active");
     /* The desire behind the first thing on today's list. If that objective hangs
        off nothing, nothing is shown — and the empty space says what it says. */
     const todaysDesire = (() => {
@@ -1198,7 +1270,67 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
         if (!goal || !goal.desireId) return null;
         return (desires || []).find((d) => d.id === goal.desireId) || null;
     })();
+    const musterList = musterDrills(habits);
+    const musterDaily = musterList.filter((h) => h.frequency === "Daily");
+    const musterPeriodic = musterList.filter((h) => h.frequency !== "Daily");
+    const musterDoneToday = musterList.filter((h) => drillTickedToday(week, activeDay, h)).length;
+    function toggleDrill(h) {
+        updateWeek((w) => {
+            const cur = (w.daily && w.daily[activeDay]) || emptyDay();
+            const done = Object.assign({}, cur.drillsDone || {});
+            if (h.frequency === "Daily") {
+                if (done[h.id]) delete done[h.id]; else done[h.id] = true;
+                return { ...w, daily: { ...w.daily, [activeDay]: { ...cur, drillsDone: done } } };
+            }
+            /* A weekly drill is answered once, so clearing it clears whichever
+               day it was ticked on, not just today. */
+            const already = DAY_NAMES.some((n) => { const x = (w.daily && w.daily[n]) || {}; return x.drillsDone && x.drillsDone[h.id]; });
+            const daily = { ...w.daily };
+            if (already) {
+                DAY_NAMES.forEach((n) => {
+                    const x = daily[n] || emptyDay();
+                    if (x.drillsDone && x.drillsDone[h.id]) {
+                        const copy = Object.assign({}, x.drillsDone);
+                        delete copy[h.id];
+                        daily[n] = { ...x, drillsDone: copy };
+                    }
+                });
+            }
+            else {
+                daily[activeDay] = { ...cur, drillsDone: Object.assign({}, cur.drillsDone || {}, { [h.id]: true }) };
+            }
+            return { ...w, daily };
+        });
+    }
     const openActions = buildAllActions(allWeeks, logStatus).filter((a) => a.status !== "Done");
+    /* What is due to close between Monday and Sunday: missions with an end date
+       inside the week, and actions committed inside it. Both still open. */
+    const closingThisWeek = (() => {
+        const start = weekMeta.monday, end = weekMeta.sunday;
+        const inWeek = (iso) => {
+            if (!iso) return false;
+            const d = new Date(iso + "T12:00:00");
+            return d >= new Date(start.getFullYear(), start.getMonth(), start.getDate())
+                && d <= new Date(end.getFullYear(), end.getMonth(), end.getDate(), 23, 59);
+        };
+        const now = new Date();
+        const label = (iso) => {
+            const d = new Date(iso + "T12:00:00");
+            return DAY_NAMES[(d.getDay() + 6) % 7] ? DAY_NAMES[(d.getDay() + 6) % 7].slice(0, 3) : "Sun";
+        };
+        const late = (iso) => new Date(iso + "T23:59:59") < now;
+        const out = [];
+        (projects || []).forEach((p) => {
+            if (p.status === "Completed" || !inWeek(p.end)) return;
+            const g = objectives.find((o) => o.id === p.linkedGoalId);
+            out.push({ key: "m" + p.id, text: p.name, pillar: (g && g.pillar) || "", when: label(p.end), late: late(p.end), go: onGoToMissions });
+        });
+        openActions.forEach((a) => {
+            if (!inWeek(a.date)) return;
+            out.push({ key: "a" + a.id, text: a.text, pillar: a.pillar || "", when: label(a.date), late: late(a.date), go: onGoToLog });
+        });
+        return out.sort((x, y) => (x.late === y.late ? 0 : x.late ? -1 : 1));
+    })();
     const big3Source = day.big3Source || [null, null, null];
     function setDay(patch) { updateWeek((w) => ({ ...w, daily: { ...w.daily, [activeDay]: { ...w.daily[activeDay], ...patch } } })); }
     function setBig3(i, val) {
@@ -1228,14 +1360,59 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
         if (mapped)
             setLogStatus({ ...logStatus, [sourceId]: { ...(logStatus[sourceId] || {}), status: mapped } });
     }
+    if (drillEditor) {
+        const h = drillEditor.id ? habits.find((x) => x.id === drillEditor.id) : null;
+        return React.createElement(DrillEditPanel, { habit: h, defaultGoalId: (h && h.linkedGoalId) || "",
+            defaultProjectId: (h && h.linkedProjectId) || "", habits: habits, setHabits: setHabits,
+            projects: projects, objectives: objectives, onDone: () => setDrillEditor(null),
+            onDelete: () => setDrillEditor(null) });
+    }
+    const musterCard = (React.createElement(Card, { className: "mb-4 lc-span" },
+            React.createElement("div", { className: "flex items-center justify-between px-4 pt-3.5 pb-1" },
+                React.createElement("div", { className: "flex items-center gap-2" },
+                    React.createElement(ListChecks, { size: 15, color: OLIVE_INK }),
+                    React.createElement("span", { className: "text-[13.5px] font-semibold", style: { color: OLIVE_DEEP, fontFamily: FONT_DISPLAY } },
+                        musterList.length ? `MUSTER \u00B7 ${musterDoneToday} of ${musterList.length}` : "MUSTER")),
+                React.createElement("button", { onClick: () => setDrillEditor({ id: null }),
+                    className: "flex items-center gap-1 text-[12px] px-2.5 py-1 rounded font-medium",
+                    style: { background: OLIVE, color: "#FFFFFF", fontFamily: FONT_DISPLAY } },
+                    React.createElement(Plus, { size: 13 }), " Drill")),
+            musterList.length === 0 && React.createElement("div", { className: "px-4 pb-4 pt-1 text-[12px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                "No active drills. Add one and it shows up here every morning."),
+            [{ key: "daily", label: "EVERY DAY", items: musterDaily },
+             { key: "periodic", label: "ONCE THIS WEEK", items: musterPeriodic }]
+                .filter((grp) => grp.items.length > 0)
+                .map((grp) => React.createElement("div", { key: grp.key, className: "px-4 pb-1" },
+                    React.createElement("div", { className: "flex items-center gap-2 pt-3 pb-1" },
+                        React.createElement("span", { className: "text-[10px] font-bold", style: { color: TEXT_MUTED, fontFamily: FONT_DISPLAY, letterSpacing: 1 } }, grp.label),
+                        React.createElement("span", { style: { flex: 1, height: 1, background: DIVIDER } }),
+                        React.createElement("span", { className: "text-[10px] font-semibold", style: { color: TEXT_MUTED, fontFamily: FONT_DISPLAY } },
+                            grp.items.filter((h) => drillTickedToday(week, activeDay, h)).length + "/" + grp.items.length)),
+                    grp.items.map((h) => {
+                        const f = frontByName(h.pillar) || UNASSIGNED_FRONT;
+                        const on = drillTickedToday(week, activeDay, h);
+                        return React.createElement(SwipeToDelete, { key: h.id, label: "Delete drill", className: "mb-1",
+                            onDelete: () => { if (window.confirm("Delete this drill?\n\n" + h.name + "\n\nIt disappears from Plan as well.")) setHabits(habits.filter((x) => x.id !== h.id)); } },
+                            React.createElement("div", { className: "flex items-center gap-1 py-1", style: { background: SURFACE } },
+                                React.createElement("button", { onClick: () => toggleDrill(h), className: "flex items-center gap-2.5 flex-1 text-left py-1",
+                                    "aria-label": on ? `Undo ${h.name}` : `Mark ${h.name} done`, style: { minWidth: 0 } },
+                                    React.createElement("span", { style: { width: 22, height: 22, flexShrink: 0, borderRadius: 3,
+                                        border: `1.5px solid ${on ? GREEN : LINE_MUTED}`, background: on ? GREEN : "transparent",
+                                        display: "flex", alignItems: "center", justifyContent: "center" } },
+                                        on && React.createElement(Check, { size: 14, color: "#FFFFFF" })),
+                                    React.createElement(FrontBadge, { front: f, size: 15 }),
+                                    React.createElement("span", { className: "text-[12.5px] flex-1", style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                                        color: on ? TEXT_MUTED : TEXT_PRIMARY, fontFamily: FONT_BODY, textDecoration: on ? "line-through" : "none" } }, h.name),
+                                    grp.key === "periodic" && React.createElement("span", { className: "text-[9.5px] font-semibold", style: { color: TEXT_MUTED, fontFamily: FONT_DISPLAY, letterSpacing: 0.6, flexShrink: 0 } },
+                                        String(h.frequency || "").toUpperCase())),
+                                React.createElement("button", { onClick: () => setDrillEditor({ id: h.id }), "aria-label": `Edit ${h.name}`,
+                                    className: "px-1 py-2", style: { flexShrink: 0 } },
+                                    React.createElement(ChevronRight, { size: 15, color: TEXT_MUTED }))));
+                    })))));
     return (React.createElement("div", { className: "pb-4 lc-cols" },
-        React.createElement("div", { className: "flex items-center justify-between mb-3" },
-            React.createElement("div", null,
-                React.createElement("div", { className: "text-[24px] font-bold leading-none", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, activeDay),
-                React.createElement("div", { className: "text-[12px] mt-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, fmtDate(dayDate))),
-            React.createElement("div", { className: "text-[11px] px-2.5 py-1 rounded-full font-medium", style: { background: KHAKI_LIGHT, color: OLIVE_INK, fontFamily: FONT_DISPLAY } },
-                "Week ",
-                weekMeta.num)),
+        React.createElement("div", { className: "flex items-baseline gap-2 mb-3" },
+            React.createElement("div", { className: "text-[24px] font-bold leading-none", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, activeDay),
+            React.createElement("div", { className: "text-[12px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, fmtDate(dayDate))),
         React.createElement("div", { className: "flex gap-1.5 mb-4 overflow-x-auto pb-1" }, DAY_NAMES.map((d) => (React.createElement("button", { key: d, onClick: () => setActiveDay(d), className: "text-[12px] px-3 py-1.5 rounded-full whitespace-nowrap font-medium", style: {
                 background: d === activeDay ? OLIVE : SURFACE, color: d === activeDay ? "#fff" : TEXT_SECONDARY,
                 fontFamily: FONT_DISPLAY, border: d === todayName && d !== activeDay ? `1.5px solid ${GOLD}` : "1.5px solid transparent",
@@ -1244,11 +1421,18 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
             style: { background: KHAKI_LIGHT, borderLeft: `3px solid ${(frontByName(todaysDesire.pillar) || UNASSIGNED_FRONT).color}` } },
             React.createElement(Flag, { size: 13, color: OLIVE_INK, style: { marginTop: 2, flexShrink: 0 } }),
             React.createElement("div", { className: "text-[12px] leading-snug", style: { color: OLIVE_INK, fontFamily: FONT_BODY } }, todaysDesire.text)),
-        activeObjectives.length > 0 && (React.createElement(Card, { className: "mb-4" },
-            React.createElement(CardHeader, { icon: Flag, title: "This week's active objectives" }),
-            React.createElement("div", { className: "px-4 pb-3 pt-1" }, activeObjectives.slice(0, 4).map((o) => (React.createElement("div", { key: o.id, className: "flex items-start gap-2 py-1 text-[12.5px]", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } },
-                React.createElement(Sparkles, { size: 11, style: { marginTop: 3, flexShrink: 0 }, color: GOLD_DEEP }),
-                React.createElement("span", null, o.desc))))))),
+        closingThisWeek.length > 0 && (React.createElement(Card, { className: "mb-4" },
+            React.createElement(CardHeader, { icon: Flag, title: `CLOSING THIS WEEK \u00B7 ${closingThisWeek.length}` }),
+            React.createElement("div", { className: "px-4 pb-3 pt-1" }, closingThisWeek.slice(0, 6).map((it) => {
+                const f = frontByName(it.pillar) || UNASSIGNED_FRONT;
+                return React.createElement("button", { key: it.key, onClick: it.go,
+                    className: "w-full flex items-center gap-2 py-1.5 text-left text-[12.5px]",
+                    style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } },
+                    React.createElement(FrontBadge, { front: f, size: 15 }),
+                    React.createElement("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, flex: 1 } }, it.text),
+                    React.createElement("span", { className: "text-[10px] font-bold flex-shrink-0", style: { color: it.late ? RED : TEXT_MUTED, fontFamily: FONT_DISPLAY, letterSpacing: 0.5 } }, it.when),
+                    React.createElement(ChevronRight, { size: 14, color: TEXT_MUTED, style: { flexShrink: 0 } }));
+            })))),
         React.createElement(Card, { className: "mb-4" },
             React.createElement(CardHeader, { icon: Sun, title: "Morning formation" }),
             React.createElement("div", { className: "px-4 pt-3 pb-3 border-b", style: { borderColor: DIVIDER, background: day.hardThingDone ? GREEN_LIGHT : "transparent" } },
@@ -1268,11 +1452,11 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
                         day.hardThingDone ? "Done" : "I did it"),
                     hardThingLocked && React.createElement("span", { className: "text-[11px] italic", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
                         day.hardThingDone ? "Closed for the day." : "The day is closed. It goes down as not done."))),
-            lastNight && (React.createElement(Field, { label: "Last night's orders (reference)" },
-                React.createElement("div", { className: "text-[12.5px] italic", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, lastNight.filter(Boolean).length ? lastNight.filter(Boolean).join(" · ") : "—"))),
-            React.createElement(Field, { label: "Today's objectives \u2014 pick from your open actions, or type your own" }, [0, 1, 2].map((i) => (React.createElement("div", { key: i, className: "border-b last:border-b-0", style: { borderColor: PANEL_SOFT } },
+            lastNight && lastNight.filter(Boolean).length > 0 && (React.createElement(Field, { label: "Set last night" },
+                React.createElement("div", { className: "text-[12.5px] italic", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, lastNight.filter(Boolean).join(" \u00B7 ")))),
+            React.createElement(Field, { label: "Today's objectives" }, [0, 1, 2].map((i) => (React.createElement("div", { key: i, className: "border-b last:border-b-0", style: { borderColor: PANEL_SOFT } },
                 React.createElement("div", { className: "flex items-center gap-1.5" },
-                    React.createElement(TextInput, { placeholder: `${i + 1}. Type, or tap the list to pick`, value: day.big3[i], onChange: (e) => setBig3(i, e.target.value), className: "py-1.5" }),
+                    React.createElement(TextInput, { placeholder: `${i + 1}.`, value: day.big3[i], onChange: (e) => setBig3(i, e.target.value), className: "py-1.5" }),
                     big3Source[i] && React.createElement(Link2, { size: 12, color: GOLD_DEEP, style: { flexShrink: 0 } }),
                     React.createElement("button", { onClick: () => setPickerOpenFor(pickerOpenFor === i ? null : i), "aria-label": "Pick from log", className: "flex-shrink-0 p-1 rounded", style: { color: pickerOpenFor === i ? OLIVE_INK : TEXT_MUTED } },
                         React.createElement(ListChecks, { size: 16 }))),
@@ -1281,7 +1465,7 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
                     React.createElement("span", { className: "text-[12px] flex-1 truncate", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, a.action))))))))))))),
         React.createElement(Card, { className: "mb-4" },
             React.createElement(CardHeader, { icon: Moon, title: "Retreat" }),
-            React.createElement(Field, { label: "Objectives \u2014 status (auto-updates the Log)" }, [0, 1, 2].map((i) => (React.createElement("div", { key: i, className: "flex items-center gap-2 py-1 border-b last:border-b-0", style: { borderColor: PANEL_SOFT } },
+            React.createElement(Field, { label: "How they went" }, [0, 1, 2].map((i) => (React.createElement("div", { key: i, className: "flex items-center gap-2 py-1 border-b last:border-b-0", style: { borderColor: PANEL_SOFT } },
                 big3Source[i] && React.createElement(Link2, { size: 11, color: GOLD_DEEP, style: { flexShrink: 0 } }),
                 React.createElement("span", { className: "text-[13px] flex-1 truncate", style: { color: day.big3[i] ? TEXT_PRIMARY : ICON_IDLE, fontFamily: FONT_BODY } }, day.big3[i] || "—"),
                 React.createElement("select", { value: day.big3Status[i], onChange: (e) => setBig3Status(i, e.target.value), className: "text-[11px] outline-none bg-transparent flex-shrink-0", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
@@ -1289,14 +1473,15 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
                     ["Done", "Partial", "Not done"].map((t) => React.createElement("option", { key: t }, t))))))),
             React.createElement(Field, { label: "Debrief" },
                 React.createElement(TextArea, { rows: 2, placeholder: "One-line reflection", value: day.reflection, onChange: (e) => setDay({ reflection: e.target.value }) })),
-            React.createElement(Field, { label: "Tomorrow's objectives \u2014 pick from your open actions, or type your own" }, [0, 1, 2].map((i) => (React.createElement("div", { key: i, className: "border-b last:border-b-0", style: { borderColor: PANEL_SOFT } },
+            React.createElement(Field, { label: "Tomorrow's objectives" }, [0, 1, 2].map((i) => (React.createElement("div", { key: i, className: "border-b last:border-b-0", style: { borderColor: PANEL_SOFT } },
                 React.createElement("div", { className: "flex items-center gap-1.5" },
-                    React.createElement(TextInput, { placeholder: `${i + 1}. Type, or tap the list to pick`, value: day.tomorrowBig3[i], onChange: (e) => setTomorrow(i, e.target.value), className: "py-1.5" }),
+                    React.createElement(TextInput, { placeholder: `${i + 1}.`, value: day.tomorrowBig3[i], onChange: (e) => setTomorrow(i, e.target.value), className: "py-1.5" }),
                     React.createElement("button", { onClick: () => setTomPickerFor(tomPickerFor === i ? null : i), "aria-label": "Pick from log", className: "flex-shrink-0 p-1 rounded", style: { color: tomPickerFor === i ? OLIVE_INK : TEXT_MUTED } },
                         React.createElement(ListChecks, { size: 16 }))),
                 tomPickerFor === i && (React.createElement("div", { className: "mb-2 rounded-xl overflow-hidden", style: { background: BG, border: `1px solid ${BORDER}` } }, openActions.length === 0 ? (React.createElement("div", { className: "text-[11.5px] p-2.5", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "No open actions in the Log yet.")) : (React.createElement("div", { style: { maxHeight: 180, overflowY: "auto" } }, openActions.map((a) => (React.createElement("button", { key: a.id, onClick: () => { setTomorrow(i, a.action); setTomPickerFor(null); }, className: "w-full text-left px-2.5 py-2 border-b last:border-b-0 flex items-center gap-2", style: { borderColor: BORDER } },
                     React.createElement(StatusBadge, { status: a.status }),
-                    React.createElement("span", { className: "text-[12px] flex-1 truncate", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, a.action)))))))))))))));
+                    React.createElement("span", { className: "text-[12px] flex-1 truncate", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, a.action))))))))))))),
+        musterCard));
 }
 /* ============================================================
    WEEKLY DASHBOARD VIEW — reads from dynamic, Active habits
@@ -1613,8 +1798,12 @@ function WeekLandingView({ weekMeta, week, history, allWeeks, weekIndex, habits,
         else
             break;
     }
-    const lastCompletedId = completedWeeks[completedWeeks.length - 1];
-    const lastCompleted = lastCompletedId ? allWeeks[lastCompletedId] : null;
+    /* The one number this week does not report anywhere else. */
+    const daysElapsed = Math.min(6, Math.max(1, Math.round((Date.now() - weekMeta.monday.getTime()) / 86400000) + 1));
+    const muster = musterRate(week, habits, daysElapsed);
+    const hardDays = DAY_NAMES.map((d) => (week.daily && week.daily[d]) || {});
+    const hardSet = hardDays.filter((d) => (d.hardThing || "").trim()).length;
+    const hardDone = hardDays.filter((d) => d.hardThingDone).length;
     const pillarAverages = PILLAR_LIST.map((p) => {
         const hs = activeHabitsForPillar(habits, p.name);
         const scores = weekIndex.map((id) => { var _a; return pillarCompliance(hs, (_a = allWeeks[id]) === null || _a === void 0 ? void 0 : _a.results); }).filter((s) => s !== null);
@@ -1632,10 +1821,10 @@ function WeekLandingView({ weekMeta, week, history, allWeeks, weekIndex, habits,
             fmtDate(weekMeta.monday),
             " \u2013 ",
             fmtDate(weekMeta.sunday)),
-        React.createElement("div", { className: "grid grid-cols-2 gap-2.5 mb-4" },
+        (hardSet > 0 || streak > 0 || completedWeeks.length > 0 || bestPillar) && React.createElement("div", { className: "grid grid-cols-2 gap-2.5 mb-4" },
             React.createElement(Card, null,
                 React.createElement("div", { className: "p-3.5" },
-                    React.createElement(BigStat, { label: "Last completed", value: lastCompleted ? pct(lastCompleted.finalAlonsoIndex === "" ? null : lastCompleted.finalAlonsoIndex) : "—", sub: lastCompleted ? `Week ${lastCompleted.weekNum}` : "No weeks yet" }))),
+                    React.createElement(BigStat, { label: "The Hard Thing", value: `${hardDone}`, sub: hardSet > 0 ? `of ${hardSet} ${hardSet === 1 ? "day" : "days"} set` : "Not set yet this week" }))),
             React.createElement(Card, null,
                 React.createElement("div", { className: "p-3.5" },
                     React.createElement(BigStat, { label: "Streak", value: `${streak}`, sub: streak === 1 ? "week in a row" : "weeks in a row" }))),
@@ -1645,9 +1834,19 @@ function WeekLandingView({ weekMeta, week, history, allWeeks, weekIndex, habits,
             React.createElement(Card, null,
                 React.createElement("div", { className: "p-3.5" },
                     React.createElement(BigStat, { label: "Weeks completed", value: `${completedWeeks.length}`, sub: `of ${weekIndex.length} tracked` })))),
+        muster && React.createElement(Card, { className: "mb-4" },
+            React.createElement("div", { className: "p-4" },
+                React.createElement("div", { className: "flex items-baseline justify-between mb-2" },
+                    React.createElement("span", { className: "text-[11px] font-bold", style: { color: TEXT_SECONDARY, fontFamily: FONT_DISPLAY, letterSpacing: 0.9 } }, "MUSTER"),
+                    React.createElement("span", { className: "text-[12px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, `${muster.done} of ${muster.possible} answered`)),
+                React.createElement("div", { style: { height: 8, borderRadius: 2, background: TRACK, overflow: "hidden" } },
+                    React.createElement("div", { style: { width: `${muster.pct}%`, height: "100%",
+                        background: muster.pct >= 80 ? GREEN : muster.pct >= 50 ? AMBER : RED, transition: "width .2s" } })),
+                React.createElement("div", { className: "text-[11.5px] mt-1.5", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                    `${muster.pct}% of the roll call, ${daysElapsed} ${daysElapsed === 1 ? "day" : "days"} in`))),
         React.createElement("button", { onClick: onOpenLog, className: "w-full flex items-center justify-between px-4 py-3.5 rounded-2xl mb-3", style: { background: SURFACE, border: `1px solid ${BORDER}` } },
             React.createElement("span", { className: "flex items-center gap-2 text-[14px] font-semibold", style: { color: OLIVE_DEEP, fontFamily: FONT_DISPLAY } },
-                React.createElement(BookOpen, { size: 17, color: OLIVE_INK }),
+                React.createElement(BookOpen, { size: 17, color: OLIVE }),
                 " Campaign Log"),
             React.createElement(ChevronRight, { size: 18, color: TEXT_MUTED })),
         React.createElement("button", { onClick: onStartReview, className: "w-full flex items-center justify-center gap-2 px-4 py-4 rounded-2xl mb-4 text-[15px] font-semibold text-white", style: { background: week.reviewCompleted ? OLIVE_MID : GREEN, fontFamily: FONT_DISPLAY } },
@@ -2531,7 +2730,7 @@ function GoalsView({ desires, objectives, setObjectives, projects, setProjects, 
             || (PRIORITY_LEVELS.indexOf(a.priority) - PRIORITY_LEVELS.indexOf(b.priority))) }));
     return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "flex items-center justify-between mb-3" },
-            React.createElement("div", { className: "text-[18px] font-semibold", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, "Goals"),
+            null,
             React.createElement("button", { onClick: addObjective, className: "flex items-center gap-1 text-[12px] px-3 py-1.5 rounded-full text-white font-medium", style: { background: OLIVE, fontFamily: FONT_DISPLAY } },
                 React.createElement(Plus, { size: 13 }),
                 " New")),
@@ -2551,7 +2750,7 @@ function GoalsView({ desires, objectives, setObjectives, projects, setProjects, 
                                 React.createElement(LinkIcon, { kind: "habit", items: lh }),
                                 React.createElement(ChevronRight, { size: 16, color: TEXT_MUTED }))),
                         React.createElement("div", { className: "text-[13.5px] leading-snug", style: { color: OLIVE_DEEP, fontFamily: FONT_BODY } }, o.desc),
-                        o.priority && o.priority !== "Medium" && React.createElement("div", { className: "text-[11px] mt-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, `${o.priority} priority`))));
+                        null)));
             }))))));
 }
 /* ============================================================
@@ -2653,7 +2852,9 @@ function DrillsView({ habits, setHabits, projects, objectives }) {
 }
 /* Plan wrapper: Goals (primary) + All Missions (cross-goal control tower) */
 function PlanView(props) {
-    const [sub, setSub] = useState("goals");
+    const [subLocal, setSubLocal] = useState("goals");
+    const sub = props.sub || subLocal;
+    const setSub = props.setSub || setSubLocal;
     return (React.createElement("div", null,
         React.createElement(SegmentedControl, { value: sub, onChange: setSub, options: [{ key: "goals", label: "Goals" }, { key: "missions", label: "Missions" }, { key: "drills", label: "Drills" }] }),
         sub === "goals" && React.createElement(GoalsView, { desires: props.desires, objectives: props.objectives, setObjectives: props.setObjectives, projects: props.projects, setProjects: props.setProjects, habits: props.habits, setHabits: props.setHabits, allWeeks: props.allWeeks, logStatus: props.logStatus, setLogStatus: props.setLogStatus, updateAnyWeek: props.updateAnyWeek, currentWeekId: props.currentWeekId }),
@@ -2953,6 +3154,9 @@ function ReflectView({ objectives, projects, habits, allWeeks, weekIndex, logSta
         && !habits.some((h) => h.linkedGoalId === o.id));
     // A mission with actions but no plan is running blind.
     const missionsWithoutPlan = projects.filter((p) => p.status === "In Progress" && (p.targetValue === "" || p.targetValue === undefined || !p.end));
+    const musterWeeks = weekIndex.map((id) => musterRate(allWeeks[id] || {}, habits, 6)).filter(Boolean);
+    const musterAvg = musterWeeks.length
+        ? Math.round(musterWeeks.reduce((n, m) => n + m.pct, 0) / musterWeeks.length) : null;
     const courageActions = allActions.filter((a) => a.courage);
     const courageDone = courageActions.filter((a) => a.status === "Done").length;
     const courageOpen = courageActions.length - courageDone;
@@ -3002,6 +3206,14 @@ function ReflectView({ objectives, projects, habits, allWeeks, weekIndex, logSta
             React.createElement(Card, null,
                 React.createElement("div", { className: "p-3.5" },
                     React.createElement("div", { className: "flex items-center gap-1.5 mb-1.5" },
+                        React.createElement(ListChecks, { size: 12, color: OLIVE_INK }),
+                        React.createElement("span", { className: "text-[10.5px]", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } }, "Muster rate")),
+                    React.createElement("div", { className: "text-[24px] font-bold leading-none", style: { fontFamily: FONT_DISPLAY, color: TEXT_PRIMARY } }, musterAvg === null ? "\u2014" : musterAvg + "%"),
+                    React.createElement("div", { className: "text-[10.5px] mt-0.5", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                        musterWeeks.length ? `across ${musterWeeks.length} ${musterWeeks.length === 1 ? "week" : "weeks"}` : "No drills answered yet"))),
+            React.createElement(Card, null,
+                React.createElement("div", { className: "p-3.5" },
+                    React.createElement("div", { className: "flex items-center gap-1.5 mb-1.5" },
                         React.createElement(Target, { size: 12, color: OLIVE_INK }),
                         React.createElement("span", { className: "text-[10.5px]", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } }, "Active goals")),
                     React.createElement("div", { className: "text-[24px] font-bold leading-none", style: { fontFamily: FONT_DISPLAY, color: TEXT_PRIMARY } }, objectives.filter((o) => o.status === "Active").length),
@@ -3026,7 +3238,7 @@ function ReflectView({ objectives, projects, habits, allWeeks, weekIndex, logSta
                         React.createElement("span", { className: "text-[10.5px]", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } }, "Weeks tracked")),
                     React.createElement("div", { className: "text-[24px] font-bold leading-none", style: { fontFamily: FONT_DISPLAY, color: TEXT_PRIMARY } }, weekIndex.length),
                     React.createElement("div", { className: "text-[10.5px] mt-0.5", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
-                        "Council: ",
+                        "planned: ",
                         weeksWithCouncil,
                         "/",
                         weekIndex.length))),
@@ -3531,7 +3743,8 @@ function goalsOnDesire(objectives, desireId) {
 }
 /* How much of a man's life actually sits on each front. Desires weigh most
    because they are the commitment; goals and missions are the work under them. */
-function frontWeights(desires, objectives, projects) {
+function frontWeights(desires, objectives, projects, allActions) {
+    const acts = allActions || [];
     return PILLAR_LIST.map((f) => {
         const d = desires.filter((x) => x.pillar === f.name).length;
         const g = objectives.filter((o) => o.pillar === f.name && o.status !== "Completed" && o.status !== "Idea").length;
@@ -3539,7 +3752,8 @@ function frontWeights(desires, objectives, projects) {
             const goal = objectives.find((o) => o.id === p.linkedGoalId);
             return goal && goal.pillar === f.name && p.status !== "Completed";
         }).length;
-        return { front: f, desires: d, goals: g, missions: m, weight: d * 3 + g + m };
+        const a = acts.filter((x) => x.pillar === f.name).length;
+        return { front: f, desires: d, goals: g, missions: m, actions: a, weight: d * 3 + g + m };
     });
 }
 
@@ -3596,7 +3810,7 @@ function FrontRing({ rows, size, selected, onSelect }) {
                 const [tx, ty] = polar(cx, cy, (rOuter + rInner) / 2, mid);
                 return React.createElement("text", { key: "t" + seg.row.front.key, x: tx, y: ty,
                     textAnchor: "middle", dominantBaseline: "central",
-                    style: { fontFamily: FONT_DISPLAY, fontSize: 9.5, fontWeight: 700, fill: "#FFFFFF",
+                    style: { fontFamily: FONT_DISPLAY, fontSize: 9.5, fontWeight: 700, fill: inkOn(seg.empty ? DOT_IDLE : seg.row.front.color),
                         pointerEvents: "none", letterSpacing: 0.4 } }, seg.row.front.short);
             })),
         React.createElement("div", { style: { position: "absolute", inset: 30, display: "flex", flexDirection: "column",
@@ -3606,6 +3820,62 @@ function FrontRing({ rows, size, selected, onSelect }) {
                 totalDesires === 1 ? "desire" : "desires"),
             React.createElement("div", { style: { fontFamily: FONT_BODY, fontSize: 10.5, color: TEXT_MUTED, marginTop: 6 } },
                 held + " of 10 fronts held"))));
+}
+
+/* ---- The spider ----
+   The ring answers "where is my heart". This answers "where is the work".
+   Three outlines over the same ten axes, each scaled to its own largest front,
+   because actions outnumber desires ten to one and a shared scale would flatten
+   the desires into the middle. Each shape reads as a distribution, not a total,
+   and the legend carries the real numbers. */
+const SPIDER_SERIES = [
+    { key: "actions", label: "Actions", pick: (r) => r.actions },
+    { key: "goals", label: "Goals", pick: (r) => r.goals },
+    { key: "desires", label: "Desires", pick: (r) => r.desires },
+];
+function spiderPoints(rows, pick, cx, cy, radius) {
+    const max = Math.max.apply(null, rows.map(pick).concat([1]));
+    return rows.map((r, i) => {
+        const deg = (i / rows.length) * 360;
+        const v = Math.max(0, pick(r)) / max;
+        return polar(cx, cy, 8 + (radius - 8) * v, deg);
+    });
+}
+function toPoly(pts) { return pts.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" "); }
+function FrontSpider({ rows, size, selected, onSelect }) {
+    const s = size || 250;
+    const cx = s / 2, cy = s / 2, radius = s / 2 - 26;
+    const colors = { actions: KHAKI, goals: OLIVE_MID_INK, desires: GOLD };
+    const totals = { actions: 0, goals: 0, desires: 0 };
+    rows.forEach((r) => { totals.actions += r.actions; totals.goals += r.goals; totals.desires += r.desires; });
+    return (React.createElement("div", null,
+        React.createElement("svg", { width: "100%", viewBox: `0 0 ${s} ${s}`, role: "img",
+            "aria-label": `Actions, goals and desires across the ten fronts` },
+            [0.25, 0.5, 0.75, 1].map((f) => React.createElement("polygon", { key: f,
+                points: toPoly(rows.map((r, i) => polar(cx, cy, 8 + (radius - 8) * f, (i / rows.length) * 360))),
+                fill: "none", stroke: RULE, strokeWidth: 1 })),
+            rows.map((r, i) => {
+                const [x, y] = polar(cx, cy, radius, (i / rows.length) * 360);
+                return React.createElement("line", { key: "a" + r.front.key, x1: cx, y1: cy, x2: x, y2: y, stroke: RULE, strokeWidth: 1 });
+            }),
+            SPIDER_SERIES.map((ser) => React.createElement("polygon", { key: ser.key,
+                points: toPoly(spiderPoints(rows, ser.pick, cx, cy, radius)),
+                fill: colors[ser.key], fillOpacity: ser.key === "desires" ? 0.3 : 0.14,
+                stroke: colors[ser.key], strokeWidth: ser.key === "desires" ? 2 : 1.4, strokeLinejoin: "round" })),
+            rows.map((r, i) => {
+                const [lx, ly] = polar(cx, cy, radius + 13, (i / rows.length) * 360);
+                const on = !selected || selected === r.front.name;
+                return React.createElement("text", { key: "l" + r.front.key, x: lx, y: ly,
+                    textAnchor: "middle", dominantBaseline: "central",
+                    onClick: () => onSelect && onSelect(selected === r.front.name ? "" : r.front.name),
+                    style: { fontFamily: FONT_DISPLAY, fontSize: 9.5, fontWeight: 700, cursor: "pointer",
+                        fill: on ? r.front.color : TEXT_MUTED, opacity: on ? 1 : 0.45 } }, r.front.short);
+            })),
+        React.createElement("div", { className: "flex items-center justify-center gap-3 flex-wrap mt-1" },
+            SPIDER_SERIES.map((ser) => React.createElement("span", { key: ser.key, className: "flex items-center gap-1.5 text-[10.5px]",
+                style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                React.createElement("span", { style: { width: 9, height: 9, borderRadius: 2, background: colors[ser.key] } }),
+                ser.label + " \u00B7 " + totals[ser.key])))));
 }
 
 /* ---- The desire editor ---- */
@@ -3677,10 +3947,12 @@ function DesireEditor({ desire, onSave, onCancel, onDelete, objectives }) {
 }
 
 /* ---- The Quest view ---- */
-function QuestView({ desires, setDesires, objectives, projects, onGoToGoals }) {
+function QuestView({ desires, setDesires, objectives, projects, allWeeks, logStatus, onGoToGoals }) {
     const [editing, setEditing] = useState(null);
     const [selectedFront, setSelectedFront] = useState("");
-    const rows = frontWeights(desires, objectives, projects);
+    const [chartMode, setChartMode] = useState("heart");
+    const allActions = buildAllActions(allWeeks || {}, logStatus || {});
+    const rows = frontWeights(desires, objectives, projects, allActions);
     if (editing) {
         const isNew = !desires.some((d) => d.id === editing.id);
         return React.createElement(DesireEditor, { desire: editing, objectives: objectives,
@@ -3711,9 +3983,14 @@ function QuestView({ desires, setDesires, objectives, projects, onGoToGoals }) {
                     color: desires.length >= DESIRE_CAP ? TEXT_MUTED : "#FFFFFF", fontFamily: FONT_DISPLAY } },
                 React.createElement(Plus, { size: 13 }), " New")),
         React.createElement(Card, { className: "mb-3" },
-            React.createElement(CardHeader, { icon: Compass, title: "WHERE YOUR HEART IS COMMITTED" }),
+            React.createElement(CardHeader, { icon: Compass, title: chartMode === "heart" ? "WHERE YOUR HEART IS" : "WHERE THE WORK IS" }),
             React.createElement("div", { className: "px-4 pb-2" },
-                React.createElement(FrontRing, { rows: rows, size: 236, selected: selectedFront, onSelect: setSelectedFront })),
+                React.createElement(SegmentedControl, { value: chartMode, onChange: setChartMode,
+                    options: [{ key: "heart", label: "Heart" }, { key: "work", label: "Work" }] })),
+            React.createElement("div", { className: "px-4 pb-2" },
+                chartMode === "heart"
+                    ? React.createElement(FrontRing, { rows: rows, size: 230, selected: selectedFront, onSelect: setSelectedFront })
+                    : React.createElement(FrontSpider, { rows: rows, size: 250, selected: selectedFront, onSelect: setSelectedFront })),
             selRow
                 ? React.createElement("div", { className: "px-4 pb-4 text-center" },
                     React.createElement("div", { className: "text-[12px] font-bold", style: { color: OLIVE_DEEP, fontFamily: FONT_DISPLAY, letterSpacing: 0.8, textTransform: "uppercase" } },
@@ -3721,7 +3998,8 @@ function QuestView({ desires, setDesires, objectives, projects, onGoToGoals }) {
                     React.createElement("div", { className: "text-[11.5px] mt-0.5", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
                         selRow.desires + (selRow.desires === 1 ? " desire" : " desires") + " \u00B7 " +
                         selRow.goals + (selRow.goals === 1 ? " goal" : " goals") + " \u00B7 " +
-                        selRow.missions + (selRow.missions === 1 ? " mission" : " missions")),
+                        selRow.missions + (selRow.missions === 1 ? " mission" : " missions") + " \u00B7 " +
+                        selRow.actions + (selRow.actions === 1 ? " action" : " actions")),
                     React.createElement("div", { className: "text-[11.5px] mt-1.5 italic", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } }, selRow.front.ask))
                 : React.createElement("div", { className: "px-4 pb-4 text-center text-[11.5px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
                     "Tap a segment to see what sits on that front.")),
@@ -3786,8 +4064,8 @@ function useIsDesktop() {
     return wide;
 }
 const TABS = [
-    { key: "quest", label: "Quest", icon: Flag },
-    { key: "today", label: "Today", icon: Sun },
+    { key: "today", label: "Daily Grind", icon: Sun },
+    { key: "quest", label: "Quest", icon: Flag, groupStart: true },
     { key: "week", label: "Week", icon: LayoutDashboard },
     { key: "plan", label: "Plan", icon: Compass },
     { key: "log", label: "Log", icon: ClipboardList },
@@ -3812,6 +4090,7 @@ function LifeCompassApp() {
     const toggleTheme = useCallback(() => {
         setTheme((prev) => { const next = prev === "dark" ? "light" : "dark"; saveTheme(next); return next; });
     }, []);
+    const [planSub, setPlanSub] = useState("goals");
     const [syncOpen, setSyncOpen] = useState(false);
     const [syncCfg, setSyncCfg] = useState(() => loadSyncConfig());
     const [syncDot, setSyncDot] = useState(null);
@@ -4014,13 +4293,13 @@ function LifeCompassApp() {
     function exportWeek() { downloadText(`life-compass-week-${weekMeta.num}.txt`, buildExportText(week, weekMeta, objectives, projects, habits)); }
     const panes = (React.createElement("div", { ref: contentRef, className: "lc-content " + (isDesktop ? "px-9 pt-7 pb-10" : "px-3.5 pt-4"), style: { flex: 1, minHeight: 0, overflowY: "auto", WebkitOverflowScrolling: "touch", overscrollBehavior: "contain" } },
         React.createElement("div", { style: { display: tab === "today" ? "block" : "none" } },
-            React.createElement(TodayView, { week: week, weekMeta: weekMeta, todayName: validToday, updateWeek: updateWeek, desires: desires, objectives: objectives, allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus })),
+            React.createElement(TodayView, { week: week, weekMeta: weekMeta, todayName: validToday, updateWeek: updateWeek, desires: desires, objectives: objectives, projects: projects, habits: habits, setHabits: setHabitsState, onGoToMissions: () => { setPlanSub("missions"); setTab("plan"); }, onGoToLog: () => setTab("log"), allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus })),
         React.createElement("div", { style: { display: tab === "week" ? "block" : "none" } },
             React.createElement(WeekView, { week: week, weekMeta: weekMeta, updateWeek: updateWeek, history: history, habits: habits, setHabits: setHabitsState, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, onGoToGoals: () => setTab("plan"), allWeeks: mergedWeeksForLog, weekIndex: weekIndex })),
         React.createElement("div", { style: { display: tab === "quest" ? "block" : "none" } },
-            React.createElement(QuestView, { desires: desires, setDesires: setDesires, objectives: objectives, projects: projects, onGoToGoals: () => setTab("plan") })),
+            React.createElement(QuestView, { desires: desires, setDesires: setDesires, objectives: objectives, projects: projects, allWeeks: mergedWeeksForLog, logStatus: logStatus, onGoToGoals: () => setTab("plan") })),
         React.createElement("div", { style: { display: tab === "plan" ? "block" : "none" } },
-            React.createElement(PlanView, { desires: desires, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, habits: habits, setHabits: setHabitsState, allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus, updateAnyWeek: updateAnyWeek, currentWeekId: weekMeta.id })),
+            React.createElement(PlanView, { sub: planSub, setSub: setPlanSub, desires: desires, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, habits: habits, setHabits: setHabitsState, allWeeks: mergedWeeksForLog, logStatus: logStatus, setLogStatus: setLogStatus, updateAnyWeek: updateAnyWeek, currentWeekId: weekMeta.id })),
         React.createElement("div", { style: { display: tab === "log" ? "block" : "none" } },
             React.createElement(LogView, { allWeeks: mergedWeeksForLog, weekMeta: weekMeta, logStatus: logStatus, setLogStatus: setLogStatus, objectives: objectives, setObjectives: setObjectivesState, projects: projects, setProjects: setProjectsState, habits: habits, setHabits: setHabitsState, updateAnyWeek: updateAnyWeek })),
         React.createElement("div", { style: { display: tab === "reflect" ? "block" : "none" } },
@@ -4037,9 +4316,11 @@ function LifeCompassApp() {
                 React.createElement("div", { className: "flex flex-col gap-1" }, TABS.map((t) => {
                     const Icon = t.icon;
                     const active = tab === t.key;
-                    return (React.createElement("button", { key: t.key, onClick: () => setTab(t.key), className: "flex items-center gap-3 px-3 py-2.5 rounded-xl text-left", style: sideItem(active) },
-                        React.createElement(Icon, { size: 17, color: active ? "#FFFFFF" : SIDE_IDLE }),
-                        React.createElement("span", { style: sideText(active, 13.5) }, t.label)));
+                    return (React.createElement(React.Fragment, { key: t.key },
+                        t.groupStart && React.createElement("div", { style: { height: 1, background: "rgba(255,255,255,0.14)", margin: "9px 12px" } }),
+                        React.createElement("button", { onClick: () => setTab(t.key), className: "flex items-center gap-3 px-3 py-2.5 rounded-xl text-left", style: sideItem(active) },
+                            React.createElement(Icon, { size: 17, color: active ? "#FFFFFF" : SIDE_IDLE }),
+                            React.createElement("span", { style: sideText(active, 13.5) }, t.label))));
                 })),
                 React.createElement("div", { style: { flex: 1 } }),
                 React.createElement("div", { className: "flex flex-col gap-1" },
@@ -4080,10 +4361,12 @@ function LifeCompassApp() {
         React.createElement("div", { className: "flex border-t", style: { background: SURFACE, borderColor: BORDER, flexShrink: 0, paddingTop: 2, paddingBottom: "max(4px, calc(env(safe-area-inset-bottom) - 16px))" } }, TABS.map((t) => {
             const Icon = t.icon;
             const active = tab === t.key;
-            return (React.createElement("button", { key: t.key, onClick: () => setTab(t.key), className: "flex-1 flex flex-col items-center gap-1 py-1.5" },
-                React.createElement("span", { className: "flex items-center justify-center rounded-full", style: { width: 34, height: 34, background: active ? KHAKI_LIGHT : "transparent" } },
-                    React.createElement(Icon, { size: 18, color: active ? OLIVE_INK : ICON_IDLE })),
-                React.createElement("span", { className: "text-[10px]", style: { color: active ? OLIVE_INK : ICON_IDLE, fontWeight: active ? 700 : 500, fontFamily: FONT_DISPLAY } }, t.label)));
+            return (React.createElement(React.Fragment, { key: t.key },
+                t.groupStart && React.createElement("span", { style: { width: 1, alignSelf: "stretch", margin: "6px 3px", background: BORDER, flexShrink: 0 } }),
+                React.createElement("button", { onClick: () => setTab(t.key), className: "flex-1 flex flex-col items-center gap-1 py-1.5" },
+                    React.createElement("span", { className: "flex items-center justify-center rounded-full", style: { width: 34, height: 34, background: active ? KHAKI_LIGHT : "transparent" } },
+                        React.createElement(Icon, { size: 18, color: active ? OLIVE_INK : ICON_IDLE })),
+                        React.createElement("span", { className: "text-[9.5px] text-center leading-tight", style: { color: active ? OLIVE_INK : ICON_IDLE, fontWeight: active ? 700 : 500, fontFamily: FONT_DISPLAY, height: 22, display: "flex", alignItems: "flex-start", justifyContent: "center" } }, t.label))));
         })),
         syncOpen && React.createElement(SyncView, { onClose: () => setSyncOpen(false), cfg: syncCfg, setCfg: setSyncCfg, wide: false })));
 }
