@@ -52,7 +52,7 @@
 <noscript><div style="padding:40px 24px;text-align:center;color:#7A2426">JavaScript is turned off. Turn it on in Settings → Safari to use Life Compass.</div></noscript>
 <div id="boot">
   <div style="font-size:22px;font-weight:700;color:#3C4A2E;letter-spacing:.5px">LIFE COMPASS</div>
-  <div style="margin-top:6px">Loading… <b>build 28</b></div>
+  <div style="margin-top:6px">Loading… <b>build 29</b></div>
   <div id="bootdetail" style="margin-top:10px;font-size:12px;color:#A8A496"></div>
 </div>
 
@@ -518,6 +518,10 @@ function indicatorScore(h, val) {
             return null;
         return Math.min(10, (v / h.target) * 10);
     }
+    if ((h.type === "exact" || h.type === "exact_na") && h.frequency === "Daily" && typeof val === "number") {
+        const target = daysTargetOf(h);
+        return Math.min(10, (val / (target || 1)) * 10);
+    }
     if (h.type === "exact")
         return val === h.target ? 10 : 0;
     if (h.type === "exact_na") {
@@ -768,36 +772,89 @@ function emptyDay() {
     return {
         big3: ["", "", ""], big3Source: [null, null, null], big3Status: ["", "", ""], reflection: "", tomorrowBig3: ["", "", ""],
         big3Pillar: ["", "", ""], big3GoalId: ["", "", ""], big3ProjectId: ["", "", ""], big3HabitId: ["", "", ""], big3Date: ["", "", ""],
-        hardThing: "", hardThingDone: false, drillsDone: {},
+        hardThing: "", hardThingDone: false, drillsDone: {}, drillLog: {},
     };
 }
 /* MUSTER — the daily roll call of drills.
-   A daily drill is answered every day. A weekly or monthly one is answered once
-   in the week, so a tick on any day of it stands for the whole week; that is
-   also why the two are counted differently when the rate is worked out. */
+   A numeric drill takes a value, a yes/no drill takes a tick. Both are kept per
+   day in day.drillLog, then rolled up into the same week.results the Alonso
+   Index already reads, so the week has one grade and not two that disagree. */
 function musterDrills(habits) {
     return (habits || []).filter((h) => h.status === "Active");
 }
+function isNumericDrill(h) { return h && h.type === "gte"; }
+function toNum(v) { const n = parseFloat(v); return isNaN(n) ? null : n; }
+/* How many days a week a yes/no daily drill is meant to be answered. */
+function daysTargetOf(h) {
+    const n = parseFloat(h && h.daysTarget);
+    return !n || n <= 0 ? DAY_NAMES.length : Math.min(DAY_NAMES.length, n);
+}
+/* One day's entry, falling back to the tick-only shape earlier builds wrote. */
+function drillEntry(week, dayName, h) {
+    const d = (week && week.daily && week.daily[dayName]) || {};
+    if (d.drillLog && d.drillLog[h.id] !== undefined && d.drillLog[h.id] !== "") return d.drillLog[h.id];
+    if (d.drillsDone && d.drillsDone[h.id]) return isNumericDrill(h) ? h.target : "Yes";
+    return undefined;
+}
+function drillDays(week, h) {
+    const out = [];
+    DAY_NAMES.forEach((n) => {
+        const v = drillEntry(week, n, h);
+        if (v !== undefined && v !== "") out.push({ day: n, value: v });
+    });
+    return out;
+}
+/* A daily drill is answered per day; a weekly or monthly one once for the week. */
 function drillTickedToday(week, dayName, habit) {
-    const d = (week.daily && week.daily[dayName]) || {};
-    if (habit.frequency === "Daily") return !!(d.drillsDone && d.drillsDone[habit.id]);
-    return DAY_NAMES.some((n) => { const x = (week.daily && week.daily[n]) || {}; return !!(x.drillsDone && x.drillsDone[habit.id]); });
+    if (habit.frequency === "Daily") return drillEntry(week, dayName, habit) !== undefined;
+    return drillDays(week, habit).length > 0;
+}
+/* The week's single figure for a drill, in the shape week.results expects:
+   a daily number averages, a daily yes/no counts the days it was answered yes. */
+function drillRollup(week, h) {
+    const entries = drillDays(week, h);
+    if (!entries.length) return null;
+    if (isNumericDrill(h)) {
+        const nums = entries.map((e) => toNum(e.value)).filter((v) => v !== null);
+        if (!nums.length) return null;
+        if (h.frequency !== "Daily")
+            return { value: nums[nums.length - 1], kind: "number", days: nums.length };
+        const avg = nums.reduce((a, b) => a + b, 0) / nums.length;
+        return { value: Math.round(avg * 100) / 100, kind: "average", days: nums.length };
+    }
+    const yes = entries.filter((e) => e.value === "Yes" || e.value === true).length;
+    if (h.frequency !== "Daily")
+        return { value: yes > 0 ? "Yes" : "No", kind: "yesno", days: entries.length };
+    return { value: yes, kind: "count", days: entries.length };
+}
+/* What a drill is measured against this week. */
+function drillTargetOf(h) {
+    if (isNumericDrill(h)) return { value: toNum(h.target), suffix: h.unit && h.unit !== "qty" ? " " + h.unit : "" };
+    if (h.frequency === "Daily") return { value: daysTargetOf(h), suffix: " days" };
+    return { value: null, suffix: "" };
+}
+/* Writes every drill's rolled-up figure into results, leaving by-hand entries
+   for drills with nothing logged this week untouched. */
+function syncDrillResults(week, habits) {
+    const results = Object.assign({}, week.results || {});
+    musterDrills(habits).forEach((h) => {
+        const r = drillRollup(week, h);
+        if (r !== null) results[h.id] = r.value;
+    });
+    return results;
 }
 function musterRate(week, habits, daysElapsed) {
     const drills = musterDrills(habits);
     if (!drills.length) return null;
     const daily = drills.filter((h) => h.frequency === "Daily");
     const periodic = drills.filter((h) => h.frequency !== "Daily");
-    const days = Math.max(1, Math.min(6, daysElapsed));
+    const days = Math.max(1, Math.min(DAY_NAMES.length, daysElapsed));
     let done = 0;
     DAY_NAMES.slice(0, days).forEach((n) => {
-        const d = (week.daily && week.daily[n]) || {};
-        daily.forEach((h) => { if (d.drillsDone && d.drillsDone[h.id]) done++; });
+        daily.forEach((h) => { if (drillEntry(week, n, h) !== undefined) done++; });
     });
     let periodicDone = 0;
-    periodic.forEach((h) => {
-        if (DAY_NAMES.some((n) => { const x = (week.daily && week.daily[n]) || {}; return x.drillsDone && x.drillsDone[h.id]; })) periodicDone++;
-    });
+    periodic.forEach((h) => { if (drillDays(week, h).length > 0) periodicDone++; });
     const possible = daily.length * days + periodic.length;
     if (!possible) return null;
     return { done: done + periodicDone, possible, pct: Math.round(((done + periodicDone) / possible) * 100) };
@@ -812,6 +869,7 @@ function normalizeWeek(w, weekMeta) {
         if (src && typeof src === "object") {
             out.daily[d] = Object.assign(emptyDay(), src);
             out.daily[d].drillsDone = Object.assign({}, src.drillsDone || {});
+            out.daily[d].drillLog = Object.assign({}, src.drillLog || {});
         }
     });
     out.council = Object.assign({}, base.council, w.council || {});
@@ -1129,7 +1187,64 @@ function CardHeader({ icon: Icon, title, onClick, chevron }) {
             React.createElement("span", { className: "text-[13px] font-semibold", style: { fontFamily: FONT_DISPLAY, color: OLIVE_INK, letterSpacing: 0.2 } }, title)),
         chevron && React.createElement(ChevronRight, { size: 16, color: TEXT_MUTED })));
 }
-function Field({ label, children }) {
+/* ---- Form furniture ----
+   One row, one decision. A field carries its own accent down the left edge once
+   it holds something, so a half-filled form is readable at a glance instead of
+   being a flat stack of grey lines. */
+/* A field lights up once it holds something. Rather than ask all sixty call
+   sites to say so, read it off whatever input the field wraps. */
+function fieldHasValue(children) {
+    let found = false;
+    React.Children.forEach(children, (c) => {
+        if (found || !c || !c.props) return;
+        /* An option carries the value it would set, not the one in force, so
+           reading it would light every select that has any option at all. */
+        if (c.type === "option" || c.type === "optgroup") return;
+        const v = c.props.value;
+        if (v !== undefined && v !== null && v !== "" && v !== false) { found = true; return; }
+        if (c.props.checked) { found = true; return; }
+        if (c.props.children) found = fieldHasValue(c.props.children);
+    });
+    return found;
+}
+function Field({ label, children, filled, hint, accent }) {
+    const live = filled !== undefined ? !!filled : fieldHasValue(children);
+    return (React.createElement("div", { className: "px-4 py-2.5 border-b last:border-b-0",
+        style: { borderColor: DIVIDER, borderLeft: `2px solid ${live ? (accent || OLIVE) : "transparent"}`, transition: "border-color .15s" } },
+        React.createElement("div", { className: "flex items-baseline justify-between mb-1" },
+            React.createElement("div", { className: "text-[10.5px] font-semibold", style: { color: live ? OLIVE_INK : TEXT_MUTED, fontFamily: FONT_DISPLAY, letterSpacing: 0.5, textTransform: "uppercase" } }, label),
+            hint && React.createElement("div", { className: "text-[10.5px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, hint)),
+        children));
+}
+/* A row of choices, shown as taps rather than a dropdown. Up to four options
+   ride side by side; more than that and it wraps, which still beats a select
+   on a phone because every option is visible before you commit to one. */
+function Choice({ value, onChange, options, accentOf }) {
+    return (React.createElement("div", { className: "flex flex-wrap gap-1.5" }, options.map((o) => {
+        const key = typeof o === "string" ? o : o.key;
+        const label = typeof o === "string" ? o : o.label;
+        const on = value === key;
+        const accent = (accentOf && accentOf(key)) || OLIVE;
+        return React.createElement("button", { key: key, type: "button", onClick: () => onChange(key),
+            className: "px-2.5 py-1.5 text-[12px] font-medium rounded",
+            style: { fontFamily: FONT_DISPLAY, transition: "background .12s, color .12s",
+                background: on ? accent : CHIP_IDLE, color: on ? "#FFFFFF" : TEXT_SECONDARY,
+                border: `1px solid ${on ? accent : "transparent"}` } }, label);
+    })));
+}
+/* A plain yes/no, as a switch rather than a two-option dropdown. */
+function Toggle({ value, onChange, onLabel, offLabel }) {
+    return (React.createElement("button", { type: "button", onClick: () => onChange(!value),
+        className: "flex items-center gap-2", style: { fontFamily: FONT_BODY } },
+        React.createElement("span", { style: { width: 38, height: 22, borderRadius: 999, flexShrink: 0, position: "relative",
+            background: value ? GREEN : SWITCH_OFF, transition: "background .15s" } },
+            React.createElement("span", { style: { position: "absolute", top: 3, left: value ? 19 : 3, width: 16, height: 16,
+                borderRadius: 999, background: "#FFFFFF", transition: "left .15s" } })),
+        React.createElement("span", { className: "text-[12.5px]", style: { color: value ? GREEN_INK : TEXT_MUTED } },
+            value ? (onLabel || "Yes") : (offLabel || "No"))));
+}
+function FieldOld({ label, children }) {
+
     return (React.createElement("div", { className: "px-4 py-2.5 border-b last:border-b-0", style: { borderColor: DIVIDER } },
         React.createElement("div", { className: "text-[11px] mb-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, label),
         children));
@@ -1247,6 +1362,7 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
     const [activeDay, setActiveDay] = useState(todayName || "Monday");
     const [pickerOpenFor, setPickerOpenFor] = useState(null);
     const [drillEditor, setDrillEditor] = useState(null);
+    const [numEditor, setNumEditor] = useState(null);
     const [tomPickerFor, setTomPickerFor] = useState(null);
     const day = week.daily[activeDay] || emptyDay();
     /* The Hard Thing cannot be rewritten after nine, and only on its own day:
@@ -1274,33 +1390,43 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
     const musterDaily = musterList.filter((h) => h.frequency === "Daily");
     const musterPeriodic = musterList.filter((h) => h.frequency !== "Daily");
     const musterDoneToday = musterList.filter((h) => drillTickedToday(week, activeDay, h)).length;
-    function toggleDrill(h) {
+    /* Records one answer and re-rolls the week in the same write, so the Alonso
+       Index never lags a tap behind what the roll call shows. */
+    function setDrill(h, value) {
         updateWeek((w) => {
-            const cur = (w.daily && w.daily[activeDay]) || emptyDay();
-            const done = Object.assign({}, cur.drillsDone || {});
-            if (h.frequency === "Daily") {
-                if (done[h.id]) delete done[h.id]; else done[h.id] = true;
-                return { ...w, daily: { ...w.daily, [activeDay]: { ...cur, drillsDone: done } } };
-            }
-            /* A weekly drill is answered once, so clearing it clears whichever
-               day it was ticked on, not just today. */
-            const already = DAY_NAMES.some((n) => { const x = (w.daily && w.daily[n]) || {}; return x.drillsDone && x.drillsDone[h.id]; });
-            const daily = { ...w.daily };
-            if (already) {
-                DAY_NAMES.forEach((n) => {
-                    const x = daily[n] || emptyDay();
-                    if (x.drillsDone && x.drillsDone[h.id]) {
-                        const copy = Object.assign({}, x.drillsDone);
-                        delete copy[h.id];
-                        daily[n] = { ...x, drillsDone: copy };
-                    }
+            const daily = Object.assign({}, w.daily);
+            const clearEverywhere = () => DAY_NAMES.forEach((n) => {
+                const x = daily[n] || emptyDay();
+                if (x.drillLog && x.drillLog[h.id] !== undefined) {
+                    const copy = Object.assign({}, x.drillLog); delete copy[h.id];
+                    daily[n] = Object.assign({}, x, { drillLog: copy });
+                }
+                if (x.drillsDone && x.drillsDone[h.id]) {
+                    const c2 = Object.assign({}, (daily[n] || x).drillsDone); delete c2[h.id];
+                    daily[n] = Object.assign({}, daily[n] || x, { drillsDone: c2 });
+                }
+            });
+            if (h.frequency !== "Daily") clearEverywhere();
+            if (value === undefined || value === "") {
+                if (h.frequency === "Daily") {
+                    const cur = daily[activeDay] || emptyDay();
+                    const log = Object.assign({}, cur.drillLog || {}); delete log[h.id];
+                    const done = Object.assign({}, cur.drillsDone || {}); delete done[h.id];
+                    daily[activeDay] = Object.assign({}, cur, { drillLog: log, drillsDone: done });
+                }
+            } else {
+                const cur = daily[activeDay] || emptyDay();
+                daily[activeDay] = Object.assign({}, cur, {
+                    drillLog: Object.assign({}, cur.drillLog || {}, { [h.id]: value }),
                 });
             }
-            else {
-                daily[activeDay] = { ...cur, drillsDone: Object.assign({}, cur.drillsDone || {}, { [h.id]: true }) };
-            }
-            return { ...w, daily };
+            const next = Object.assign({}, w, { daily });
+            return Object.assign({}, next, { results: syncDrillResults(next, habits) });
         });
+    }
+    function toggleDrill(h) {
+        if (isNumericDrill(h)) { setNumEditor(numEditor === h.id ? null : h.id); return; }
+        setDrill(h, drillTickedToday(week, activeDay, h) ? undefined : "Yes");
     }
     const openActions = buildAllActions(allWeeks, logStatus).filter((a) => a.status !== "Done");
     /* What is due to close between Monday and Sunday: missions with an end date
@@ -1390,24 +1516,54 @@ function TodayView({ week, weekMeta, todayName, updateWeek, desires, objectives,
                             grp.items.filter((h) => drillTickedToday(week, activeDay, h)).length + "/" + grp.items.length)),
                     grp.items.map((h) => {
                         const f = frontByName(h.pillar) || UNASSIGNED_FRONT;
+                        const num = isNumericDrill(h);
+                        const entry = drillEntry(week, activeDay, h);
                         const on = drillTickedToday(week, activeDay, h);
+                        const roll = drillRollup(week, h);
+                        const tgt = drillTargetOf(h);
+                        const open = numEditor === h.id;
+                        /* What the week adds up to, beside what it is measured against. */
+                        const progress = roll === null ? null
+                            : roll.kind === "count" ? roll.value + " / " + tgt.value + " days"
+                            : roll.kind === "average" ? "avg " + roll.value + (tgt.value ? " / " + tgt.value : "") + tgt.suffix
+                            : roll.kind === "number" ? roll.value + (tgt.value ? " / " + tgt.value : "") + tgt.suffix
+                            : String(roll.value);
+                        const hit = roll === null ? null
+                            : roll.kind === "yesno" ? roll.value === "Yes"
+                            : tgt.value ? roll.value >= tgt.value : null;
                         return React.createElement(SwipeToDelete, { key: h.id, label: "Delete drill", className: "mb-1",
                             onDelete: () => { if (window.confirm("Delete this drill?\n\n" + h.name + "\n\nIt disappears from Plan as well.")) setHabits(habits.filter((x) => x.id !== h.id)); } },
-                            React.createElement("div", { className: "flex items-center gap-1 py-1", style: { background: SURFACE } },
-                                React.createElement("button", { onClick: () => toggleDrill(h), className: "flex items-center gap-2.5 flex-1 text-left py-1",
-                                    "aria-label": on ? `Undo ${h.name}` : `Mark ${h.name} done`, style: { minWidth: 0 } },
-                                    React.createElement("span", { style: { width: 22, height: 22, flexShrink: 0, borderRadius: 3,
-                                        border: `1.5px solid ${on ? GREEN : LINE_MUTED}`, background: on ? GREEN : "transparent",
-                                        display: "flex", alignItems: "center", justifyContent: "center" } },
-                                        on && React.createElement(Check, { size: 14, color: "#FFFFFF" })),
-                                    React.createElement(FrontBadge, { front: f, size: 15 }),
-                                    React.createElement("span", { className: "text-[12.5px] flex-1", style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                                        color: on ? TEXT_MUTED : TEXT_PRIMARY, fontFamily: FONT_BODY, textDecoration: on ? "line-through" : "none" } }, h.name),
-                                    grp.key === "periodic" && React.createElement("span", { className: "text-[9.5px] font-semibold", style: { color: TEXT_MUTED, fontFamily: FONT_DISPLAY, letterSpacing: 0.6, flexShrink: 0 } },
-                                        String(h.frequency || "").toUpperCase())),
-                                React.createElement("button", { onClick: () => setDrillEditor({ id: h.id }), "aria-label": `Edit ${h.name}`,
-                                    className: "px-1 py-2", style: { flexShrink: 0 } },
-                                    React.createElement(ChevronRight, { size: 15, color: TEXT_MUTED }))));
+                            React.createElement("div", { style: { background: SURFACE } },
+                                React.createElement("div", { className: "flex items-center gap-1 py-1" },
+                                    React.createElement("button", { onClick: () => toggleDrill(h), className: "flex items-center gap-2.5 flex-1 text-left py-1",
+                                        "aria-label": num ? "Enter " + h.name : on ? "Undo " + h.name : "Mark " + h.name + " done", style: { minWidth: 0 } },
+                                        React.createElement("span", { style: { width: 22, height: 22, flexShrink: 0, borderRadius: 3,
+                                            border: "1.5px solid " + (on ? GREEN : LINE_MUTED), background: on ? (num ? GREEN_LIGHT : GREEN) : "transparent",
+                                            display: "flex", alignItems: "center", justifyContent: "center",
+                                            fontSize: 9.5, fontWeight: 700, fontFamily: FONT_DISPLAY, color: GREEN_INK } },
+                                            on && (num ? String(entry) : React.createElement(Check, { size: 14, color: "#FFFFFF" }))),
+                                        React.createElement(FrontBadge, { front: f, size: 15 }),
+                                        React.createElement("span", { className: "text-[12.5px] flex-1", style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                                            color: on ? TEXT_MUTED : TEXT_PRIMARY, fontFamily: FONT_BODY, textDecoration: on && !num ? "line-through" : "none" } }, h.name),
+                                        progress && React.createElement("span", { className: "text-[10px] font-semibold px-1.5 py-0.5 rounded", style: { flexShrink: 0, fontFamily: FONT_DISPLAY,
+                                            color: hit === null ? TEXT_MUTED : hit ? GREEN_INK : AMBER_INK,
+                                            background: hit === null ? "transparent" : hit ? GREEN_LIGHT : AMBER_LIGHT } }, progress),
+                                        grp.key === "periodic" && !progress && React.createElement("span", { className: "text-[9.5px] font-semibold", style: { color: TEXT_MUTED, fontFamily: FONT_DISPLAY, letterSpacing: 0.6, flexShrink: 0 } },
+                                            String(h.frequency || "").toUpperCase())),
+                                    React.createElement("button", { onClick: () => setDrillEditor({ id: h.id }), "aria-label": "Edit " + h.name,
+                                        className: "px-1 py-2", style: { flexShrink: 0 } },
+                                        React.createElement(ChevronRight, { size: 15, color: TEXT_MUTED }))),
+                                open && num && React.createElement("div", { className: "flex items-center gap-2 pb-2 pl-7 pr-1" },
+                                    React.createElement(NumberStepper, { value: entry === undefined ? h.target : toNum(entry), min: 0,
+                                        max: unitMax(h.unit), step: unitStep(h.unit),
+                                        onChange: (v) => setDrill(h, +v) }),
+                                    React.createElement("span", { className: "text-[11px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                                        (h.unit && h.unit !== "qty" ? h.unit + " \u00B7 " : "") + "target " + h.target),
+                                    React.createElement("span", { style: { flex: 1 } }),
+                                    entry !== undefined && React.createElement("button", { onClick: () => setDrill(h, undefined),
+                                        className: "text-[11px] px-2 py-1", style: { color: RED, fontFamily: FONT_BODY } }, "Clear"),
+                                    React.createElement("button", { onClick: () => { if (entry === undefined) setDrill(h, toNum(h.target)); setNumEditor(null); },
+                                        className: "text-[11px] font-semibold px-2.5 py-1 rounded", style: { background: OLIVE, color: "#FFFFFF", fontFamily: FONT_DISPLAY } }, "Done"))));
                     })))));
     return (React.createElement("div", { className: "pb-4 lc-cols" },
         React.createElement("div", { className: "flex items-baseline gap-2 mb-3" },
@@ -1678,7 +1834,7 @@ function CouncilView({ week, weekMeta, updateWeek, objectives, setObjectives, pr
                     React.createElement(TextInput, { value: p.action, onChange: (e) => setPriority(i, { action: e.target.value }), placeholder: "e.g. Book the coach for Tuesday 6am" })),
                 React.createElement(Field, { label: "Commitment date" },
                     React.createElement(TextInput, { type: "date", value: p.date, onChange: (e) => setPriority(i, { date: e.target.value }) })),
-                React.createElement(Field, { label: "Pillar" },
+                React.createElement(Field, { label: "Front" },
                     React.createElement(PillSelect, { value: p.pillar, onChange: (v) => setPriority(i, { pillar: v }), options: PILLAR_OPTIONS })),
                 React.createElement(Field, { label: "Goal (active goals only)" }, newGoalFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                     React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New goal"),
@@ -1694,7 +1850,7 @@ function CouncilView({ week, weekMeta, updateWeek, objectives, setObjectives, pr
                         openNewGoal(i);
                         return;
                     } setPriority(i, { goalId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                    React.createElement("option", { value: "" }, "None"),
                     activeGoals.map((o) => React.createElement("option", { key: o.id, value: o.id },
                         o.desc.slice(0, 40),
                         o.desc.length > 40 ? "…" : "")),
@@ -1728,17 +1884,14 @@ function CouncilView({ week, weekMeta, updateWeek, objectives, setObjectives, pr
                         openNewProject(i);
                         return;
                     } setPriority(i, { projectId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                    React.createElement("option", { value: "" }, "None"),
                     activeProjects.map((pr) => React.createElement("option", { key: pr.id, value: pr.id }, pr.name)),
                     React.createElement("option", { value: "__new__" }, "+ New mission...")))),
                 React.createElement(Field, { label: "Drill (optional)" }, newDrillFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                     React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New drill"),
                     React.createElement(TextInput, { placeholder: "Name", value: newDrill.name, onChange: (e) => setNewDrill({ ...newDrill, name: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
                     React.createElement("div", { className: "text-[10.5px] mb-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Measurement"),
-                    React.createElement("select", { value: newDrill.type, onChange: (e) => setNewDrill({ ...newDrill, type: e.target.value, target: e.target.value === "gte" ? 1 : "Yes" }), className: "w-full text-[13px] outline-none border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER, color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                        React.createElement("option", { value: "gte" }, "Number (at least...)"),
-                        React.createElement("option", { value: "exact" }, "Yes / No"),
-                        React.createElement("option", { value: "exact_na" }, "Yes / No / N-A")),
+                    React.createElement(Choice, { value: newDrill.type, onChange: (v) => setNewDrill({ ...newDrill, type: v, target: v === "gte" ? 1 : "Yes" }), options: [{ key: "gte", label: "A number" }, { key: "exact", label: "Yes / No" }, { key: "exact_na", label: "Yes / No / N-A" }] }),
                     newDrill.type === "gte" && (React.createElement("div", { className: "flex items-center gap-2 mb-2" },
                         React.createElement(NumberStepper, { value: newDrill.target, onChange: (v) => setNewDrill({ ...newDrill, target: v }), min: 0, max: unitMax(newDrill.unit), step: unitStep(newDrill.unit) }),
                         React.createElement("select", { value: newDrill.unit || "qty", onChange: (e) => setNewDrill({ ...newDrill, unit: e.target.value }), className: "text-[12.5px] outline-none border rounded-lg px-2 py-1.5", style: { borderColor: BORDER, color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, DRILL_UNITS.map((u) => React.createElement("option", { key: u, value: u }, u))))),
@@ -1749,7 +1902,7 @@ function CouncilView({ week, weekMeta, updateWeek, objectives, setObjectives, pr
                         openNewDrill(i);
                         return;
                     } setPriority(i, { habitId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                    React.createElement("option", { value: "" }, "None"),
                     activeHabits.map((h) => React.createElement("option", { key: h.id, value: h.id }, h.name)),
                     React.createElement("option", { value: "__new__" }, "+ New drill..."))))))))),
         s.kind === "gratitude" && (React.createElement("div", null,
@@ -2091,9 +2244,9 @@ function GuidedWeeklyReview({ week, weekMeta, updateWeek, habits, objectives, se
                     React.createElement(TextInput, { value: p.action, onChange: (e) => setPriority(i, { action: e.target.value }), placeholder: "e.g. Book the coach for Tuesday 6am" })),
                 React.createElement(Field, { label: "Commitment date" },
                     React.createElement(TextInput, { type: "date", value: p.date, onChange: (e) => setPriority(i, { date: e.target.value }) })),
-                React.createElement(Field, { label: "Pillar" },
+                React.createElement(Field, { label: "Front" },
                     React.createElement(PillSelect, { value: p.pillar, onChange: (v) => setPriority(i, { pillar: v }), options: PILLAR_OPTIONS })),
-                React.createElement(Field, { label: "Goal (active only)" }, newGoalFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
+                React.createElement(Field, { label: "Goal" }, newGoalFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                     React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New goal"),
                     React.createElement(TextArea, { rows: 2, placeholder: "e.g. Gain 10 kg of lean muscle by December 2027", value: newGoal.desc, onChange: (e) => setNewGoal({ ...newGoal, desc: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
                     React.createElement("select", { value: newGoal.pillar, onChange: (e) => setNewGoal({ ...newGoal, pillar: e.target.value }), className: "w-full text-[13px] outline-none border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER, color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
@@ -2105,12 +2258,12 @@ function GuidedWeeklyReview({ week, weekMeta, updateWeek, habits, objectives, se
                         openNewGoal(i);
                         return;
                     } setPriority(i, { goalId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                    React.createElement("option", { value: "" }, "None"),
                     activeGoals.map((o) => React.createElement("option", { key: o.id, value: o.id },
                         o.desc.slice(0, 40),
                         o.desc.length > 40 ? "…" : "")),
                     React.createElement("option", { value: "__new__" }, "+ New goal...")))),
-                React.createElement(Field, { label: "Mission (active only)" }, newProjFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
+                React.createElement(Field, { label: "Mission" }, newProjFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                     React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New mission"),
                     React.createElement(TextInput, { placeholder: "Name", value: newProj.name, onChange: (e) => setNewProj({ ...newProj, name: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
                     React.createElement(TextInput, { type: "date", value: newProj.end, onChange: (e) => setNewProj({ ...newProj, end: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
@@ -2136,10 +2289,10 @@ function GuidedWeeklyReview({ week, weekMeta, updateWeek, habits, objectives, se
                         openNewProject(i);
                         return;
                     } setPriority(i, { projectId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                    React.createElement("option", { value: "" }, "None"),
                     activeProjects.map((pr) => React.createElement("option", { key: pr.id, value: pr.id }, pr.name)),
                     React.createElement("option", { value: "__new__" }, "+ New mission...")))),
-                React.createElement(Field, { label: "Drill (active only)" }, newDrillFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
+                React.createElement(Field, { label: "Drill" }, newDrillFor === i ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                     React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New drill"),
                     React.createElement(TextInput, { placeholder: "Name", value: newDrill.name, onChange: (e) => setNewDrill({ ...newDrill, name: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
                     React.createElement("select", { value: newDrill.type, onChange: (e) => setNewDrill({ ...newDrill, type: e.target.value, target: e.target.value === "gte" ? 1 : "Yes" }), className: "w-full text-[13px] outline-none border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER, color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
@@ -2155,7 +2308,7 @@ function GuidedWeeklyReview({ week, weekMeta, updateWeek, habits, objectives, se
                         openNewDrill(i);
                         return;
                     } setPriority(i, { habitId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                    React.createElement("option", { value: "" }, "None"),
                     activeHabits.map((h) => React.createElement("option", { key: h.id, value: h.id }, h.name)),
                     React.createElement("option", { value: "__new__" }, "+ New drill..."))))))))),
         s.kind === "gratitude" && (React.createElement("div", null,
@@ -2268,51 +2421,56 @@ function DrillEditPanel({ habit, defaultGoalId, defaultProjectId, habits, setHab
         }
         onDone();
     }
+    const front = frontByName(draft.pillar) || UNASSIGNED_FRONT;
+    const numeric = draft.type === "gte";
+    const yesno = !numeric;
     return (React.createElement("div", { className: "pb-4 lc-one" },
         React.createElement(BackHeader, { title: isNew ? "New drill" : "Edit drill", onBack: onDone }),
-        React.createElement("div", { className: "flex items-start gap-2 px-3.5 py-2.5 rounded-xl mb-3", style: { background: GREEN_LIGHT } },
-            React.createElement(Repeat, { size: 13, color: GREEN_INK, style: { marginTop: 1, flexShrink: 0 } }),
-            React.createElement("div", { className: "text-[11.5px] leading-relaxed", style: { color: GREEN_INK, fontFamily: FONT_BODY } },
-                React.createElement("strong", null, "A drill is a lead"),
-                " \u2014 the recurring behavior you control and get graded on every week. It should exist to move a goal, not on its own.")),
         React.createElement(Card, null,
-            React.createElement(Field, { label: "Name" },
-                React.createElement(TextInput, { value: draft.name, onChange: (e) => set({ name: e.target.value }), placeholder: "e.g. Train with intent \u2014 5 sessions a week" })),
-            React.createElement(Field, { label: "Status" },
-                React.createElement("select", { value: draft.status, onChange: (e) => set({ status: e.target.value }), className: "text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, HABIT_STATUSES.map((s) => React.createElement("option", { key: s }, s)))),
-            draft.status === "Active" && (React.createElement("div", { className: "px-4 py-2 text-[11.5px]", style: { color: GREEN, background: GREEN_LIGHT, fontFamily: FONT_BODY } }, "Active \u2014 graded automatically in the Weekly Dashboard.")),
-            React.createElement(Field, { label: "Frequency" },
-                React.createElement("select", { value: draft.frequency, onChange: (e) => set({ frequency: e.target.value }), className: "text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, HABIT_FREQUENCIES.map((f) => React.createElement("option", { key: f }, f)))),
-            React.createElement(Field, { label: "Measurement type" },
-                React.createElement("select", { value: draft.type, onChange: (e) => set({ type: e.target.value, target: e.target.value === "gte" ? 1 : "Yes" }), className: "text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "gte" }, "Number (target: at least...)"),
-                    React.createElement("option", { value: "exact" }, "Yes / No"),
-                    React.createElement("option", { value: "exact_na" }, "Yes / No / N-A"))),
-            draft.type === "gte" ? (React.createElement(React.Fragment, null,
-                React.createElement(Field, { label: "Unit of measure" },
-                    React.createElement("select", { value: draft.unit || "qty", onChange: (e) => set({ unit: e.target.value }), className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, DRILL_UNITS.map((u) => React.createElement("option", { key: u, value: u }, u)))),
-                React.createElement(Field, { label: "Target" },
-                    React.createElement(NumberStepper, { value: draft.target, onChange: (v) => set({ target: +v }), min: 0, max: unitMax(draft.unit), step: unitStep(draft.unit) })))) : (React.createElement(Field, { label: "Target" },
-                React.createElement("select", { value: draft.target, onChange: (e) => set({ target: e.target.value }), className: "text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "Yes" }, "Yes"),
-                    React.createElement("option", { value: "No" }, "No")))),
-            React.createElement(Field, { label: "Pillar" },
-                React.createElement(PillSelect, { value: draft.pillar, onChange: (v) => set({ pillar: v }), options: PILLAR_LIST.map((p) => p.name) })),
-            React.createElement(Field, { label: "Parent goal" },
-                React.createElement("select", { value: draft.linkedGoalId, onChange: (e) => set({ linkedGoalId: e.target.value, linkedProjectId: "" }), className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none \u2014"),
-                    objectives.filter((o) => o.status === "Active" || o.id === draft.linkedGoalId).map((o) => React.createElement("option", { key: o.id, value: o.id },
-                        o.desc.slice(0, 40),
-                        o.desc.length > 40 ? "…" : "")))),
-            React.createElement(Field, { label: "Parent mission (optional \u2014 nests this drill inside a mission)" },
-                React.createElement("select", { value: draft.linkedProjectId, onChange: (e) => set({ linkedProjectId: e.target.value }), className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none, goal-level drill \u2014"),
-                    projects.filter((p) => p.linkedGoalId === draft.linkedGoalId && (p.status === "In Progress" || p.id === draft.linkedProjectId)).map((p) => React.createElement("option", { key: p.id, value: p.id }, p.name)))),
-            React.createElement(Field, { label: "Notes" },
-                React.createElement(TextArea, { rows: 2, value: draft.notes, onChange: (e) => set({ notes: e.target.value }) }))),
-        React.createElement("button", { onClick: save, disabled: !draft.name.trim(), className: "w-full flex items-center justify-center gap-1.5 py-3 rounded-xl text-[14px] font-semibold text-white mt-5", style: { background: draft.name.trim() ? OLIVE : LINE_MUTED, fontFamily: FONT_DISPLAY } },
+            React.createElement(Field, { label: "Name", filled: !!draft.name.trim(), accent: front.color },
+                React.createElement(TextInput, { value: draft.name, onChange: (e) => set({ name: e.target.value }), placeholder: "Train with intent", autoFocus: isNew })),
+            React.createElement(Field, { label: "Front", filled: true, accent: front.color },
+                React.createElement("div", { className: "flex items-center gap-2" },
+                    React.createElement(FrontBadge, { front: front, size: 17 }),
+                    React.createElement("div", { className: "flex-1", style: { minWidth: 0 } },
+                        React.createElement(PillSelect, { value: draft.pillar, onChange: (v) => set({ pillar: v }), options: PILLAR_LIST.map((p) => p.name) })))),
+            React.createElement(Field, { label: "Status", filled: draft.status === "Active", accent: DRILL_STATUS_RAG[draft.status] === "green" ? GREEN : AMBER },
+                React.createElement(Choice, { value: draft.status, onChange: (v) => set({ status: v }),
+                    options: ["Idea", "Active", "Paused", "Retired"],
+                    accentOf: (k) => k === "Active" ? GREEN : k === "Retired" ? RED : AMBER })),
+            React.createElement(Field, { label: "How often", filled: true },
+                React.createElement(Choice, { value: draft.frequency, onChange: (v) => set({ frequency: v }), options: ["Daily", "Weekly", "Monthly"] })),
+            React.createElement(Field, { label: "How it is measured", filled: true },
+                React.createElement(Choice, { value: draft.type,
+                    onChange: (v) => set({ type: v, target: v === "gte" ? 1 : "Yes" }),
+                    options: [{ key: "gte", label: "A number" }, { key: "exact", label: "Yes / No" }, { key: "exact_na", label: "Yes / No / N-A" }] })),
+            numeric && React.createElement(Field, { label: "Unit", filled: !!draft.unit && draft.unit !== "qty" },
+                React.createElement(Choice, { value: draft.unit || "qty", onChange: (v) => set({ unit: v }),
+                    options: [{ key: "qty", label: "Count" }, { key: "hrs", label: "Hours" }, { key: "kg", label: "kg" }, { key: "lbs", label: "lbs" }, { key: "days", label: "Days" }] })),
+            numeric && React.createElement(Field, { label: "Target each time", filled: toNum(draft.target) > 0,
+                hint: draft.unit && draft.unit !== "qty" ? draft.unit : null },
+                React.createElement(NumberStepper, { value: draft.target, onChange: (v) => set({ target: +v }), min: 0, max: unitMax(draft.unit), step: unitStep(draft.unit) })),
+            yesno && draft.frequency === "Daily" && React.createElement(Field, { label: "Days a week to hit it", filled: true, hint: "out of " + DAY_NAMES.length },
+                React.createElement(NumberStepper, { value: daysTargetOf(draft), onChange: (v) => set({ daysTarget: +v }), min: 1, max: DAY_NAMES.length, step: 1 })),
+            yesno && draft.frequency !== "Daily" && React.createElement(Field, { label: "Counts as done when", filled: true },
+                React.createElement(Toggle, { value: draft.target !== "No", onChange: (v) => set({ target: v ? "Yes" : "No" }), onLabel: "Yes", offLabel: "No" })),
+            React.createElement(Field, { label: "Parent goal", filled: !!draft.linkedGoalId },
+                React.createElement("select", { value: draft.linkedGoalId, onChange: (e) => set({ linkedGoalId: e.target.value, linkedProjectId: "" }),
+                    className: "w-full text-[13px] outline-none", style: { color: draft.linkedGoalId ? TEXT_PRIMARY : TEXT_MUTED, fontFamily: FONT_BODY, background: SURFACE } },
+                    React.createElement("option", { value: "" }, "None"),
+                    objectives.filter((o) => o.status === "Active" || o.id === draft.linkedGoalId).map((o) => React.createElement("option", { key: o.id, value: o.id }, o.desc.slice(0, 44))))),
+            draft.linkedGoalId && React.createElement(Field, { label: "Inside a mission", filled: !!draft.linkedProjectId, hint: "optional" },
+                React.createElement("select", { value: draft.linkedProjectId, onChange: (e) => set({ linkedProjectId: e.target.value }),
+                    className: "w-full text-[13px] outline-none", style: { color: draft.linkedProjectId ? TEXT_PRIMARY : TEXT_MUTED, fontFamily: FONT_BODY, background: SURFACE } },
+                    React.createElement("option", { value: "" }, "No, straight to the goal"),
+                    projects.filter((pr) => pr.linkedGoalId === draft.linkedGoalId && (pr.status === "In Progress" || pr.id === draft.linkedProjectId)).map((pr) => React.createElement("option", { key: pr.id, value: pr.id }, (pr.name || pr.desc || "").slice(0, 44))))),
+            React.createElement(Field, { label: "Notes", filled: !!(draft.notes || "").trim(), hint: "optional" },
+                React.createElement(TextArea, { rows: 2, value: draft.notes, onChange: (e) => set({ notes: e.target.value }), placeholder: "" }))),
+        React.createElement("button", { onClick: save, disabled: !draft.name.trim(),
+            className: "w-full flex items-center justify-center gap-1.5 py-3 rounded-xl text-[14px] font-semibold mt-4",
+            style: { background: draft.name.trim() ? OLIVE : CHIP_IDLE, color: draft.name.trim() ? "#FFFFFF" : TEXT_MUTED, fontFamily: FONT_DISPLAY } },
             React.createElement(Check, { size: 16 }),
-            " Save drill & go back"),
+            isNew ? " Create drill" : " Save"),
         !isNew && React.createElement("button", { onClick: () => onDelete(habit.id), className: "flex items-center gap-1.5 text-[13px] mt-4 px-1", style: { color: RED, fontFamily: FONT_BODY } },
             React.createElement(Trash2, { size: 14 }),
             " Delete drill")));
@@ -2350,28 +2508,23 @@ function MissionDetailView({ mission, goalDesc, goal, projects, setProjects, hab
             " Serving: ",
             goalDesc.slice(0, 50),
             goalDesc.length > 50 ? "…" : "")),
-        React.createElement("div", { className: "flex items-start gap-2 px-3.5 py-2.5 rounded-xl mb-3", style: { background: GREEN_LIGHT } },
-            React.createElement(FolderKanban, { size: 13, color: GREEN_INK, style: { marginTop: 1, flexShrink: 0 } }),
-            React.createElement("div", { className: "text-[11.5px] leading-relaxed", style: { color: GREEN_INK, fontFamily: FONT_BODY } },
-                React.createElement("strong", null, "A mission is a lead"),
-                " \u2014 a bounded push you control, with an end date. Its expected result and target date are how you check you're moving at the right pace.")),
         !mission.linkedGoalId && (React.createElement("div", { className: "flex items-start gap-2 px-3.5 py-3 rounded-xl mb-3", style: { background: AMBER_LIGHT } },
             React.createElement(AlertTriangle, { size: 14, color: AMBER_INK, style: { marginTop: 1, flexShrink: 0 } }),
             React.createElement("div", { className: "text-[11.5px] leading-relaxed", style: { color: AMBER_INK, fontFamily: FONT_BODY } }, "This mission isn't serving any goal. Pick one below \u2014 effort without a goal behind it is just activity."))),
         React.createElement(Card, { className: "mb-4" },
             React.createElement(Field, { label: "Name" },
                 React.createElement(TextInput, { value: mission.name, onChange: (e) => update({ name: e.target.value }) })),
-            React.createElement(Field, { label: "Goal it serves (required)" },
+            React.createElement(Field, { label: "Goal it serves" },
                 React.createElement("select", { value: mission.linkedGoalId || "", onChange: (e) => update({ linkedGoalId: e.target.value }), className: "w-full text-[13px] outline-none bg-transparent", style: { color: mission.linkedGoalId ? TEXT_PRIMARY : RED, fontFamily: FONT_BODY } },
-                    React.createElement("option", { value: "" }, "\u2014 none, pick a goal \u2014"),
+                    React.createElement("option", { value: "" }, "Pick a goal"),
                     objectives.filter((o) => o.status === "Active" || o.id === mission.linkedGoalId).map((o) => (React.createElement("option", { key: o.id, value: o.id },
                         o.desc.slice(0, 44),
                         o.desc.length > 44 ? "…" : ""))))),
             React.createElement(Field, { label: "Status" },
-                React.createElement("select", { value: mission.status, onChange: (e) => update({ status: e.target.value }), className: "text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, PROJECT_STATUSES.map((s) => React.createElement("option", { key: s }, s)))),
+                React.createElement(Choice, { value: mission.status, onChange: (v) => update({ status: v }), options: PROJECT_STATUSES, accentOf: (k) => k === "Done" || k === "In Progress" || k === "Active" ? GREEN : k === "Dropped" || k === "Blocked" ? RED : AMBER })),
             React.createElement(Field, { label: "Priority" },
                 React.createElement(PrioritySelect, { value: mission.priority, onChange: (v) => update({ priority: v }) })),
-            React.createElement(Field, { label: "Start / Target date" },
+            React.createElement(Field, { label: "Start and target date" },
                 React.createElement("div", { className: "flex gap-2" },
                     React.createElement(TextInput, { type: "date", value: mission.start, onChange: (e) => update({ start: e.target.value }) }),
                     React.createElement(TextInput, { type: "date", value: mission.end, onChange: (e) => update({ end: e.target.value }) }))),
@@ -2615,12 +2768,13 @@ function GoalDetailView({ goal, desires, objectives, setObjectives, projects, se
                 React.createElement("div", { className: "text-[10.5px] mb-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Target date \u2014 the deadline for this outcome"),
                 React.createElement(TextInput, { type: "date", value: goal.end || "", onChange: (e) => update({ end: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-3", style: { borderColor: BORDER } }),
                 React.createElement("div", { className: "text-[10.5px] mb-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Status"),
-                React.createElement("select", { value: goal.status, onChange: (e) => {
-                        const next = e.target.value;
-                        const des = goal.desireId && (desires || []).find((d) => d.id === goal.desireId);
-                        if (next === "Paused" && des && !window.confirm("Pause this goal?\n\nIt is what is moving:\n" + des.text + "\n\nDoes pausing it serve that?")) return;
-                        update({ status: next });
-                    }, className: "w-full text-[13px] outline-none border rounded-lg px-2.5 py-2 mb-3", style: { borderColor: BORDER, color: TEXT_PRIMARY, fontFamily: FONT_BODY } }, OBJ_STATUSES.map((s) => React.createElement("option", { key: s }, s))),
+                React.createElement("div", { className: "mb-3" },
+                    React.createElement(Choice, { value: goal.status, options: OBJ_STATUSES, accentOf: (k) => k === "Done" || k === "In Progress" || k === "Active" ? GREEN : k === "Dropped" || k === "Blocked" ? RED : AMBER,
+                        onChange: (next) => {
+                            const des = goal.desireId && (desires || []).find((d) => d.id === goal.desireId);
+                            if (next === "Paused" && des && !window.confirm("Pause this goal?\n\nIt is what is moving:\n" + des.text + "\n\nDoes pausing it serve that?")) return;
+                            update({ status: next });
+                        } })),
                 React.createElement("div", { className: "text-[10.5px] mb-1", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } }, "Priority"),
                 React.createElement("div", { className: "mb-3" },
                     React.createElement(PrioritySelect, { value: goal.priority, onChange: (v) => update({ priority: v }) })),
@@ -2946,9 +3100,9 @@ function LogActionEditor({ action, isNew, weekId, updateAnyWeek, objectives, set
                 React.createElement(TextArea, { rows: 2, value: draft.action, onChange: (e) => set({ action: e.target.value }), placeholder: "What needs to happen" })),
             React.createElement(Field, { label: "Commitment date" },
                 React.createElement(TextInput, { type: "date", value: draft.date, onChange: (e) => set({ date: e.target.value }) })),
-            React.createElement(Field, { label: "Pillar" },
+            React.createElement(Field, { label: "Front" },
                 React.createElement(PillSelect, { value: draft.pillar, onChange: (v) => set({ pillar: v }), options: PILLAR_OPTIONS })),
-            React.createElement(Field, { label: "Goal (active only)" }, newGoalOpen ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
+            React.createElement(Field, { label: "Goal" }, newGoalOpen ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                 React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New goal"),
                 React.createElement(TextArea, { rows: 2, placeholder: "e.g. Gain 10 kg of lean muscle by December 2027", value: newGoal.desc, onChange: (e) => setNewGoal({ ...newGoal, desc: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
                 React.createElement("select", { value: newGoal.pillar, onChange: (e) => setNewGoal({ ...newGoal, pillar: e.target.value }), className: "w-full text-[13px] outline-none border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER, color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
@@ -2960,12 +3114,12 @@ function LogActionEditor({ action, isNew, weekId, updateAnyWeek, objectives, set
                     setNewGoalOpen(true);
                     return;
                 } set({ goalId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                React.createElement("option", { value: "" }, "None"),
                 activeGoals.map((o) => React.createElement("option", { key: o.id, value: o.id },
                     o.desc.slice(0, 40),
                     o.desc.length > 40 ? "…" : "")),
                 React.createElement("option", { value: "__new__" }, "+ New goal...")))),
-            React.createElement(Field, { label: "Mission (active only)" }, newProjOpen ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
+            React.createElement(Field, { label: "Mission" }, newProjOpen ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                 React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New mission"),
                 React.createElement(TextInput, { placeholder: "Name", value: newProj.name, onChange: (e) => setNewProj({ ...newProj, name: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
                 React.createElement(TextInput, { type: "date", value: newProj.end, onChange: (e) => setNewProj({ ...newProj, end: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
@@ -2976,10 +3130,10 @@ function LogActionEditor({ action, isNew, weekId, updateAnyWeek, objectives, set
                     setNewProjOpen(true);
                     return;
                 } set({ projectId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                React.createElement("option", { value: "" }, "None"),
                 activeProjects.map((pr) => React.createElement("option", { key: pr.id, value: pr.id }, pr.name)),
                 React.createElement("option", { value: "__new__" }, "+ New mission...")))),
-            React.createElement(Field, { label: "Drill (active only)" }, newDrillOpen ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
+            React.createElement(Field, { label: "Drill" }, newDrillOpen ? (React.createElement("div", { className: "border rounded-xl p-3 mt-1", style: { borderColor: GOLD, background: SURFACE_SOFT } },
                 React.createElement("div", { className: "text-[11px] font-semibold mb-2", style: { color: GOLD_DEEP, fontFamily: FONT_DISPLAY } }, "New drill"),
                 React.createElement(TextInput, { placeholder: "Name", value: newDrill.name, onChange: (e) => setNewDrill({ ...newDrill, name: e.target.value }), className: "border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER } }),
                 React.createElement("select", { value: newDrill.type, onChange: (e) => setNewDrill({ ...newDrill, type: e.target.value, target: e.target.value === "gte" ? 1 : "Yes" }), className: "w-full text-[13px] outline-none border rounded-lg px-2.5 py-2 mb-2", style: { borderColor: BORDER, color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
@@ -2995,7 +3149,7 @@ function LogActionEditor({ action, isNew, weekId, updateAnyWeek, objectives, set
                     setNewDrillOpen(true);
                     return;
                 } set({ habitId: e.target.value }); }, className: "w-full text-[13px] outline-none bg-transparent", style: { color: TEXT_PRIMARY, fontFamily: FONT_BODY } },
-                React.createElement("option", { value: "" }, "\u2014 none \u2014"),
+                React.createElement("option", { value: "" }, "None"),
                 activeHabits.map((h) => React.createElement("option", { key: h.id, value: h.id }, h.name)),
                 React.createElement("option", { value: "__new__" }, "+ New drill..."))))),
         React.createElement("button", { onClick: save, disabled: !draft.action.trim(), className: "w-full flex items-center justify-center gap-1.5 py-3 rounded-xl text-[14px] font-semibold text-white mt-5", style: { background: draft.action.trim() ? OLIVE : LINE_MUTED, fontFamily: FONT_DISPLAY } },
