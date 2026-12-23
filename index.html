@@ -52,7 +52,7 @@
 <noscript><div style="padding:40px 24px;text-align:center;color:#7A2426">JavaScript is turned off. Turn it on in Settings → Safari to use Life Compass.</div></noscript>
 <div id="boot">
   <div style="font-size:22px;font-weight:700;color:#3C4A2E;letter-spacing:.5px">LIFE COMPASS</div>
-  <div style="margin-top:6px">Loading… <b>build 29</b></div>
+  <div style="margin-top:6px">Loading… <b>build 30</b></div>
   <div id="bootdetail" style="margin-top:10px;font-size:12px;color:#A8A496"></div>
 </div>
 
@@ -69,6 +69,7 @@ var ICONS = {
     FolderKanban: [["path",{d:"M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5z"}],["path",{d:"M9.5 12l1.8 1.8 3.4-3.6"}]],
     Repeat: [["path",{d:"M5 6l7 4 7-4"}],["path",{d:"M5 12l7 4 7-4"}],["path",{d:"M5 18l7 4 7-4"}]],
     Flag: [["path",{d:"M5 22V3"}],["path",{d:"M5 4h11l-2 3.5L16 11H5z"}]],
+    Lock: [["rect",{x:"4",y:"10",width:"16",height:"11",rx:"1.5"}],["path",{d:"M8 10V7a4 4 0 0 1 8 0v3"}]],
     Sparkles: [["path",{d:"M12 3l2.3 5.7L20 10l-5.7 1.3L12 17l-2.3-5.7L4 10l5.7-1.3z"}]],
     Sun: [["circle",{cx:12,cy:13,r:4}],["path",{d:"M12 5V3M5.6 7.6L4.2 6.2M18.4 7.6l1.4-1.4M4 13H2M22 13h-2M3 21h18"}]],
     Moon: [["path",{d:"M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z"}]],
@@ -113,7 +114,7 @@ function makeIcon(name) {
         }, kids);
     };
 }
-const LayoutDashboard = makeIcon("LayoutDashboard"), MessagesSquare = makeIcon("MessagesSquare"), FolderKanban = makeIcon("FolderKanban"), Target = makeIcon("Target"), ClipboardList = makeIcon("ClipboardList"), ChevronRight = makeIcon("ChevronRight"), ChevronLeft = makeIcon("ChevronLeft"), ChevronDown = makeIcon("ChevronDown"), Download = makeIcon("Download"), Plus = makeIcon("Plus"), X = makeIcon("X"), Check = makeIcon("Check"), Sun = makeIcon("Sun"), Moon = makeIcon("Moon"), Flag = makeIcon("Flag"), Sparkles = makeIcon("Sparkles"), ArrowRight = makeIcon("ArrowRight"), Trash2 = makeIcon("Trash2"), Repeat = makeIcon("Repeat"), Minus = makeIcon("Minus"), AlertTriangle = makeIcon("AlertTriangle"), BarChart3 = makeIcon("BarChart3"), Unlink = makeIcon("Unlink"), Compass = makeIcon("Compass"), ListChecks = makeIcon("ListChecks"), CalendarClock = makeIcon("CalendarClock"), Link2 = makeIcon("Link2"), BookOpen = makeIcon("BookOpen"), RefreshCw = makeIcon("RefreshCw"), Upload = makeIcon("Upload");
+const LayoutDashboard = makeIcon("LayoutDashboard"), MessagesSquare = makeIcon("MessagesSquare"), FolderKanban = makeIcon("FolderKanban"), Target = makeIcon("Target"), ClipboardList = makeIcon("ClipboardList"), ChevronRight = makeIcon("ChevronRight"), ChevronLeft = makeIcon("ChevronLeft"), ChevronDown = makeIcon("ChevronDown"), Download = makeIcon("Download"), Plus = makeIcon("Plus"), X = makeIcon("X"), Check = makeIcon("Check"), Sun = makeIcon("Sun"), Moon = makeIcon("Moon"), Flag = makeIcon("Flag"), Sparkles = makeIcon("Sparkles"), ArrowRight = makeIcon("ArrowRight"), Trash2 = makeIcon("Trash2"), Repeat = makeIcon("Repeat"), Minus = makeIcon("Minus"), AlertTriangle = makeIcon("AlertTriangle"), BarChart3 = makeIcon("BarChart3"), Unlink = makeIcon("Unlink"), Compass = makeIcon("Compass"), ListChecks = makeIcon("ListChecks"), CalendarClock = makeIcon("CalendarClock"), Link2 = makeIcon("Link2"), BookOpen = makeIcon("BookOpen"), RefreshCw = makeIcon("RefreshCw"), Upload = makeIcon("Upload"), Lock = makeIcon("Lock");
 /* ============================================================
    DESIGN SYSTEM — Life Compass
    Typography: Barlow Semi Condensed (display/numbers/headers) + Inter (body)
@@ -141,7 +142,7 @@ const THEMES = {
         TEXT_PRIMARY: "#232420", TEXT_SECONDARY: "#6B6B63", TEXT_MUTED: "#9A9688",
         BORDER: "#E7E4D8", DIVIDER: "#F1EFE5", RULE: "#E6E2D4", TRACK: "#F0EEE4",
         LINE_MUTED: "#C8C4B6", LINE_SOFT: "#C4BEA8", ICON_IDLE: "#B0AC9C",
-        DOT_IDLE: "#D8D4C6", CHIP_IDLE: "#E4E2DA", SWITCH_OFF: "#DDD9CC", SIDE_IDLE: "#A7B291",
+        DOT_IDLE: "#D8D4C6", LOCKED_FILL: "#D8D3C2", CHIP_IDLE: "#E4E2DA", SWITCH_OFF: "#DDD9CC", SIDE_IDLE: "#A7B291",
         FRONTS: ["#3E4A2E", "#4A5A34", "#566A3C", "#637A45", "#71894F", "#86975C", "#9BA46B", "#AFAE7B", "#C0B087", "#C9A961"],
         UNASSIGNED: "#B4B0A0",
     },
@@ -160,7 +161,7 @@ const THEMES = {
         TEXT_PRIMARY: "#F0EEE6", TEXT_SECONDARY: "#B3B0A4", TEXT_MUTED: "#807E71",
         BORDER: "#2C3123", DIVIDER: "#272C1E", RULE: "#2A2F21", TRACK: "#262A1E",
         LINE_MUTED: "#4A4E3F", LINE_SOFT: "#44483A", ICON_IDLE: "#6E6C60",
-        DOT_IDLE: "#3E4234", CHIP_IDLE: "#272B1E", SWITCH_OFF: "#3A3F30", SIDE_IDLE: "#A7B291",
+        DOT_IDLE: "#3E4234", LOCKED_FILL: "#2F3328", CHIP_IDLE: "#272B1E", SWITCH_OFF: "#3A3F30", SIDE_IDLE: "#A7B291",
         FRONTS: ["#6E7F55", "#78895C", "#829363", "#8C9D6B", "#96A773", "#A2B07C", "#AEB986", "#BBC191", "#C7C79D", "#D8BE77"],
         UNASSIGNED: "#8A8878",
     },
@@ -169,6 +170,7 @@ let BG, SURFACE, SURFACE_SOFT, PANEL_SOFT, PANEL_WARM, OLIVE, OLIVE_INK, OLIVE_D
     KHAKI, KHAKI_LIGHT, SEG_BG, GOLD, GOLD_DEEP, GOLD_SOFT, GREEN, GREEN_LIGHT, GREEN_INK,
     AMBER, AMBER_LIGHT, AMBER_INK, RED, RED_LIGHT, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED,
     BORDER, DIVIDER, RULE, TRACK, LINE_MUTED, LINE_SOFT, ICON_IDLE, DOT_IDLE, CHIP_IDLE, SWITCH_OFF, SIDE_IDLE;
+let LOCKED_FILL = "#D8D3C2";
 let BADGE_MAP = {};
 let THEME_NAME = "light";
 function applyTheme(name) {
@@ -185,7 +187,7 @@ function applyTheme(name) {
     TEXT_PRIMARY = t.TEXT_PRIMARY; TEXT_SECONDARY = t.TEXT_SECONDARY; TEXT_MUTED = t.TEXT_MUTED;
     BORDER = t.BORDER; DIVIDER = t.DIVIDER; RULE = t.RULE; TRACK = t.TRACK;
     LINE_MUTED = t.LINE_MUTED; LINE_SOFT = t.LINE_SOFT; ICON_IDLE = t.ICON_IDLE;
-    DOT_IDLE = t.DOT_IDLE; CHIP_IDLE = t.CHIP_IDLE; SWITCH_OFF = t.SWITCH_OFF; SIDE_IDLE = t.SIDE_IDLE;
+    DOT_IDLE = t.DOT_IDLE; LOCKED_FILL = t.LOCKED_FILL; CHIP_IDLE = t.CHIP_IDLE; SWITCH_OFF = t.SWITCH_OFF; SIDE_IDLE = t.SIDE_IDLE;
     const camo = THEME_NAME === "dark" ? CAMO_SVG_DARK : CAMO_SVG_LIGHT;
     OLIVE_TEXTURE = {
         backgroundImage: `url("data:image/svg+xml,${camo}")`,
@@ -3897,18 +3899,48 @@ function goalsOnDesire(objectives, desireId) {
 }
 /* How much of a man's life actually sits on each front. Desires weigh most
    because they are the commitment; goals and missions are the work under them. */
+/* What counts on a front.
+   Two rules, both the user's: only live work counts, and nothing counts at all
+   without a desire behind it. A front carrying ten goals and no desire reads
+   zero and wears a lock, because those goals are not yet attached to anything
+   a man actually wants. The orphans are not lost \u2014 they are listed under the
+   chart so the desire can be written for them one at a time. */
+function activeGoals(objectives) {
+    return (objectives || []).filter((o) => o.status === "Active");
+}
+function goalIsRooted(goal, desires) {
+    return !!(goal && goal.desireId && (desires || []).some((d) => d.id === goal.desireId));
+}
 function frontWeights(desires, objectives, projects, allActions) {
     const acts = allActions || [];
+    const live = activeGoals(objectives);
     return PILLAR_LIST.map((f) => {
-        const d = desires.filter((x) => x.pillar === f.name).length;
-        const g = objectives.filter((o) => o.pillar === f.name && o.status !== "Completed" && o.status !== "Idea").length;
-        const m = projects.filter((p) => {
-            const goal = objectives.find((o) => o.id === p.linkedGoalId);
-            return goal && goal.pillar === f.name && p.status !== "Completed";
-        }).length;
-        const a = acts.filter((x) => x.pillar === f.name).length;
-        return { front: f, desires: d, goals: g, missions: m, actions: a, weight: d * 3 + g + m };
+        const ds = (desires || []).filter((x) => x.pillar === f.name);
+        const locked = ds.length === 0;
+        const goalsHere = live.filter((o) => o.pillar === f.name);
+        const rooted = goalsHere.filter((o) => goalIsRooted(o, ds));
+        const rootedIds = rooted.map((o) => o.id);
+        const missions = (projects || []).filter((pr) => pr.status === "In Progress" && rootedIds.indexOf(pr.linkedGoalId) >= 0);
+        const actions = acts.filter((x) => x.status === "Open" && (rootedIds.indexOf(x.goalId) >= 0
+            || (x.pillar === f.name && !x.goalId && !locked)));
+        const d = locked ? 0 : ds.length;
+        const g = locked ? 0 : rooted.length;
+        const m = locked ? 0 : missions.length;
+        const a = locked ? 0 : actions.length;
+        return { front: f, desires: d, goals: g, missions: m, actions: a,
+            locked: locked, stranded: goalsHere.length - rooted.length,
+            weight: d * 3 + g + m };
     });
+}
+/* Live goals with no desire behind them, and desires with nothing moving them.
+   Neither belongs in the chart; both belong in front of the user. */
+function questOrphans(desires, objectives, projects) {
+    const live = activeGoals(objectives);
+    const strandedGoals = live.filter((o) => !goalIsRooted(o, desires));
+    const movedIds = {};
+    live.forEach((o) => { if (o.desireId) movedIds[o.desireId] = true; });
+    const quietDesires = (desires || []).filter((d) => !movedIds[d.id]);
+    return { strandedGoals: strandedGoals, quietDesires: quietDesires };
 }
 
 /* ---- The ring ----
@@ -3935,7 +3967,7 @@ function ringSegments(rows) {
     let at = 0;
     return rows.map((r, i) => {
         const span = (vals[i] / total) * 360;
-        const seg = { row: r, from: at + 0.8, to: at + span - 0.8, empty: r.weight === 0 };
+        const seg = { row: r, from: at + 0.8, to: at + span - 0.8, empty: r.weight === 0, held: r.locked && r.stranded > 0 };
         at += span;
         return seg;
     });
@@ -3947,6 +3979,7 @@ function FrontRing({ rows, size, selected, onSelect }) {
     const segs = ringSegments(rows);
     const totalDesires = rows.reduce((n, r) => n + r.desires, 0);
     const held = rows.filter((r) => r.weight > 0).length;
+    const lockedCount = rows.filter((r) => r.locked && r.stranded > 0).length;
     return (React.createElement("div", { style: { position: "relative", width: s, height: s, margin: "0 auto" } },
         React.createElement("svg", { width: s, height: s, viewBox: `0 0 ${s} ${s}`, role: "img",
             "aria-label": `Commitment across the ten fronts: ${totalDesires} desires on ${held} fronts` },
@@ -3954,7 +3987,7 @@ function FrontRing({ rows, size, selected, onSelect }) {
                 const on = !selected || selected === seg.row.front.name;
                 return React.createElement("path", { key: seg.row.front.key,
                     d: arcPath(cx, cy, rOuter, rInner, seg.from, seg.to),
-                    fill: seg.empty ? DOT_IDLE : seg.row.front.color,
+                    fill: seg.held ? LOCKED_FILL : seg.empty ? DOT_IDLE : seg.row.front.color,
                     opacity: on ? 1 : 0.25,
                     style: { cursor: "pointer", transition: "opacity .15s" },
                     onClick: () => onSelect && onSelect(selected === seg.row.front.name ? "" : seg.row.front.name) });
@@ -3964,7 +3997,7 @@ function FrontRing({ rows, size, selected, onSelect }) {
                 const [tx, ty] = polar(cx, cy, (rOuter + rInner) / 2, mid);
                 return React.createElement("text", { key: "t" + seg.row.front.key, x: tx, y: ty,
                     textAnchor: "middle", dominantBaseline: "central",
-                    style: { fontFamily: FONT_DISPLAY, fontSize: 9.5, fontWeight: 700, fill: inkOn(seg.empty ? DOT_IDLE : seg.row.front.color),
+                    style: { fontFamily: FONT_DISPLAY, fontSize: 9.5, fontWeight: 700, fill: inkOn(seg.held ? LOCKED_FILL : seg.empty ? DOT_IDLE : seg.row.front.color),
                         pointerEvents: "none", letterSpacing: 0.4 } }, seg.row.front.short);
             })),
         React.createElement("div", { style: { position: "absolute", inset: 30, display: "flex", flexDirection: "column",
@@ -3973,7 +4006,9 @@ function FrontRing({ rows, size, selected, onSelect }) {
             React.createElement("div", { style: { fontFamily: FONT_BODY, fontSize: 10.5, color: TEXT_MUTED, marginTop: 3 } },
                 totalDesires === 1 ? "desire" : "desires"),
             React.createElement("div", { style: { fontFamily: FONT_BODY, fontSize: 10.5, color: TEXT_MUTED, marginTop: 6 } },
-                held + " of 10 fronts held"))));
+                held + " of 10 fronts held"),
+            lockedCount > 0 && React.createElement("div", { style: { fontFamily: FONT_BODY, fontSize: 9.5, color: AMBER_INK, marginTop: 3 } },
+                lockedCount + " locked"))));
 }
 
 /* ---- The spider ----
@@ -4107,6 +4142,7 @@ function QuestView({ desires, setDesires, objectives, projects, allWeeks, logSta
     const [chartMode, setChartMode] = useState("heart");
     const allActions = buildAllActions(allWeeks || {}, logStatus || {});
     const rows = frontWeights(desires, objectives, projects, allActions);
+    const orphans = questOrphans(desires, objectives, projects);
     if (editing) {
         const isNew = !desires.some((d) => d.id === editing.id);
         return React.createElement(DesireEditor, { desire: editing, objectives: objectives,
@@ -4156,7 +4192,29 @@ function QuestView({ desires, setDesires, objectives, projects, allWeeks, logSta
                         selRow.actions + (selRow.actions === 1 ? " action" : " actions")),
                     React.createElement("div", { className: "text-[11.5px] mt-1.5 italic", style: { color: TEXT_SECONDARY, fontFamily: FONT_BODY } }, selRow.front.ask))
                 : React.createElement("div", { className: "px-4 pb-4 text-center text-[11.5px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
-                    "Tap a segment to see what sits on that front.")),
+                    "Tap a segment to see what sits on that front."),
+            /* Everything the chart refuses to count, named so it can be fixed. */
+            (orphans.strandedGoals.length > 0 || orphans.quietDesires.length > 0) && React.createElement("div", { className: "px-4 pb-4" },
+                orphans.strandedGoals.length > 0 && React.createElement("button", { onClick: onGoToGoals,
+                        className: "w-full flex items-start gap-2 px-3 py-2.5 rounded text-left mb-1.5",
+                        style: { background: AMBER_LIGHT, border: "1px solid " + AMBER } },
+                    React.createElement(Lock, { size: 14, color: AMBER_INK, style: { flexShrink: 0, marginTop: 1 } }),
+                    React.createElement("div", { style: { minWidth: 0 } },
+                        React.createElement("div", { className: "text-[12px] font-semibold", style: { color: AMBER_INK, fontFamily: FONT_DISPLAY } },
+                            orphans.strandedGoals.length + (orphans.strandedGoals.length === 1 ? " goal with no desire behind it" : " goals with no desire behind them")),
+                        React.createElement("div", { className: "text-[11px] leading-snug mt-0.5", style: { color: AMBER_INK, fontFamily: FONT_BODY, opacity: 0.85 } },
+                            "They count for nothing until one is written. Tap to open Goals."),
+                        React.createElement("div", { className: "text-[11px] leading-snug mt-1", style: { color: AMBER_INK, fontFamily: FONT_BODY, opacity: 0.7 } },
+                            orphans.strandedGoals.slice(0, 3).map(function (g) { return (g.desc || "").slice(0, 38); }).join(" \u00B7 ")
+                            + (orphans.strandedGoals.length > 3 ? " \u00B7 and " + (orphans.strandedGoals.length - 3) + " more" : "")))),
+                orphans.quietDesires.length > 0 && React.createElement("div", { className: "flex items-start gap-2 px-3 py-2.5 rounded",
+                        style: { background: PANEL_SOFT } },
+                    React.createElement(Flag, { size: 14, color: TEXT_MUTED, style: { flexShrink: 0, marginTop: 1 } }),
+                    React.createElement("div", { style: { minWidth: 0 } },
+                        React.createElement("div", { className: "text-[12px] font-semibold", style: { color: TEXT_SECONDARY, fontFamily: FONT_DISPLAY } },
+                            orphans.quietDesires.length + (orphans.quietDesires.length === 1 ? " desire with nothing moving it" : " desires with nothing moving them")),
+                        React.createElement("div", { className: "text-[11px] leading-snug mt-0.5", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
+                            "Named, but no active goal under it yet."))))),
         DESIRE_KINDS.map((k) => {
             const mine = shown.filter((d) => d.kind === k.key);
             return React.createElement("div", { key: k.key, className: "mb-4" },
