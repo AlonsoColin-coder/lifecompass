@@ -52,7 +52,7 @@
 <noscript><div style="padding:40px 24px;text-align:center;color:#7A2426">JavaScript is turned off. Turn it on in Settings → Safari to use Life Compass.</div></noscript>
 <div id="boot">
   <div style="font-size:22px;font-weight:700;color:#3C4A2E;letter-spacing:.5px">LIFE COMPASS</div>
-  <div style="margin-top:6px">Loading… <b>build 33</b></div>
+  <div style="margin-top:6px">Loading… <b>build 34</b></div>
   <div id="bootdetail" style="margin-top:10px;font-size:12px;color:#A8A496"></div>
 </div>
 
@@ -3874,7 +3874,9 @@ const DESIRE_KINDS = [
 ];
 const DESIRE_KIND_BY_KEY = {};
 DESIRE_KINDS.forEach((k) => { DESIRE_KIND_BY_KEY[k.key] = k; });
-const DESIRE_CAP = 6;
+/* One per front. A reference, not a gate: the Quest counts them and says so,
+   but it never refuses a desire the user means to write. */
+const DESIRE_CAP = PILLAR_LIST.length;
 /* The way in when the page is blank. The honest answer shows up in anger, in
    joy and in regret before it shows up in words, so the questions come at it
    sideways rather than asking a man to declare his deepest want on demand. */
@@ -4161,12 +4163,13 @@ function QuestView({ desires, setDesires, objectives, projects, allWeeks, logSta
             React.createElement("div", null,
                 React.createElement("div", { className: "text-[18px] font-semibold", style: { fontFamily: FONT_DISPLAY, color: OLIVE_DEEP } }, "The Quest"),
                 React.createElement("div", { className: "text-[11.5px]", style: { color: TEXT_MUTED, fontFamily: FONT_BODY } },
-                    desires.length + " of " + DESIRE_CAP + " desires")),
+                    desires.length <= DESIRE_CAP
+                        ? desires.length + " of " + DESIRE_CAP + " desires"
+                        : desires.length + " desires")),
             React.createElement("button", { onClick: () => setEditing(emptyDesire()),
-                disabled: desires.length >= DESIRE_CAP,
+
                 className: "flex items-center gap-1 text-[12px] px-3 py-1.5 rounded-full font-medium",
-                style: { background: desires.length >= DESIRE_CAP ? CHIP_IDLE : OLIVE,
-                    color: desires.length >= DESIRE_CAP ? TEXT_MUTED : "#FFFFFF", fontFamily: FONT_DISPLAY } },
+                style: { background: OLIVE, color: "#FFFFFF", fontFamily: FONT_DISPLAY } },
                 React.createElement(Plus, { size: 13 }), " New")),
         React.createElement(Card, { className: "mb-3" },
             React.createElement(CardHeader, { icon: Compass, title: chartMode === "heart" ? "WHERE YOUR HEART IS" : "WHERE THE WORK IS" }),
